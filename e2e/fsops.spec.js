@@ -44,7 +44,9 @@ test('cleanFolderName parity table (same cases as FolderNamesTest.java)', async 
     ['many    spaces here', 'Many Spaces Here'],
     ['', 'Other'], ['  ', 'Other'], ['***', 'Other'], ['/\\:*?"<>|', 'Other'], ['\t\n', 'Other'],
     ['..', 'Other'], ['.', 'Other'], ['...hidden...', 'Hidden'], ['. . a . .', 'A'],
-    ['café', 'Café'], ['con', 'Con Files'], ['CON', 'Con Files'], ['LPT1', 'Lpt1 Files'],
+    ['café', 'Café'], ['aux.photos', 'Aux.photos Files'], ['Con.TXT', 'Con.txt Files'], ['nul .x', 'Nul .x Files'],
+    ['lpt1.a.b', 'Lpt1.a.b Files'], ['con.', 'Con Files'], ['x.con', 'X.con'], ['console.txt', 'Console.txt'],
+    ['con', 'Con Files'], ['CON', 'Con Files'], ['LPT1', 'Lpt1 Files'],
     ['com9', 'Com9 Files'], ['aux', 'Aux Files'], ['console', 'Console'], ['com0', 'Com0'],
     ['food.', 'Food'], ['ab\u0007cd', 'Ab Cd'], ['a b', 'A b'],
     ['a'.repeat(60), 'A' + 'a'.repeat(39)],
@@ -289,4 +291,107 @@ test('undo reports a file that is gone and still restores the rest', async ({ pa
   expect(r.u.restored).toBe(1);
   expect(r.u.failed.map((f) => f.name)).toEqual(['a.jpg']);
   expect(r.tree).toEqual(['b.jpg']);
+});
+
+test('applyPlanReturnsMovedEvenIfTheFolderBreaksMidway', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const t = window.__t;
+    await t.put('a.jpg');
+    await t.put('b.jpg');
+    const saved = FileSystemDirectoryHandle.prototype.values;
+    let calls = 0;
+    FileSystemDirectoryHandle.prototype.values = function () {
+      if (++calls > 1) throw new DOMException('permission revoked', 'NotAllowedError');
+      return saved.call(this);
+    };
+    let res, thrown = null;
+    try {
+      res = await t.m.applyPlan(t.dir, [{ name: 'a.jpg', folder: 'Food' }, { name: 'b.jpg', folder: 'Food' }]);
+    } catch (e) {
+      thrown = e.message;
+    } finally {
+      FileSystemDirectoryHandle.prototype.values = saved;
+    }
+    return { res, thrown, tree: await t.tree() };
+  });
+  expect(r.thrown).toBeNull();
+  expect(r.res.moved.map((m) => m.to)).toEqual(['Food/a.jpg']);
+  expect(r.res.failed.map((f) => f.name)).toEqual(['b.jpg']);
+  expect(r.res.createdFolders).toEqual(['Food']);
+});
+
+test('applyPlanReturnsMovedEvenIfOnProgressThrows', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const t = window.__t;
+    await t.put('a.jpg');
+    await t.put('b.jpg');
+    let thrown = null, res;
+    try {
+      res = await t.m.applyPlan(t.dir, [{ name: 'a.jpg', folder: 'Food' }, { name: 'b.jpg', folder: 'Food' }], () => { throw new Error('ui broke'); });
+    } catch (e) {
+      thrown = e.message;
+    }
+    return { res, thrown, tree: await t.tree() };
+  });
+  expect(r.thrown).toBeNull();
+  expect(r.res.moved).toHaveLength(2);
+  expect(r.res.createdFolders).toEqual(['Food']);
+  expect(r.tree).toEqual(['Food/', 'Food/a.jpg', 'Food/b.jpg']);
+});
+
+test('copy fallback never touches a target another program created in between', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const t = window.__t;
+    await t.put('a.jpg', 'mine');
+    await t.dir.getDirectoryHandle('Food', { create: true });
+    const savedMove = FileSystemFileHandle.prototype.move;
+    const savedGet = FileSystemDirectoryHandle.prototype.getFileHandle;
+    FileSystemFileHandle.prototype.move = undefined;
+    let raced = false;
+    FileSystemDirectoryHandle.prototype.getFileHandle = async function (name, opts) {
+      if (opts && opts.create && name === 'a.jpg' && !raced) {
+        raced = true; // another program writes the file just before we create it
+        const fh = await savedGet.call(this, name, opts);
+        const w = await fh.createWritable();
+        await w.write('foreign content');
+        await w.close();
+        return fh;
+      }
+      return savedGet.call(this, name, opts);
+    };
+    let res;
+    try {
+      res = await t.m.moveInto(t.dir, await t.dir.getFileHandle('a.jpg'), 'Food');
+    } finally {
+      FileSystemFileHandle.prototype.move = savedMove;
+      FileSystemDirectoryHandle.prototype.getFileHandle = savedGet;
+    }
+    return { raced, res, tree: await t.tree(), foreign: await t.read('Food/a.jpg'), mine: await t.read('Food/a (1).jpg') };
+  });
+  expect(r.raced).toBe(true);
+  expect(r.res.to).toBe('Food/a (1).jpg');
+  expect(r.tree).toEqual(['Food/', 'Food/a (1).jpg', 'Food/a.jpg']);
+  expect([r.foreign, r.mine]).toEqual(['foreign content', 'mine']);
+});
+
+test('failedCopyLeavesExistingSameNameTargetUntouched', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const t = window.__t;
+    await t.put('Food/a.jpg', 'old content');
+    await t.put('a.jpg', 'new content');
+    const savedMove = FileSystemFileHandle.prototype.move;
+    const savedCw = FileSystemFileHandle.prototype.createWritable;
+    FileSystemFileHandle.prototype.move = undefined;
+    FileSystemFileHandle.prototype.createWritable = async function () {
+      return new WritableStream({ write() { throw new Error('disk full'); } });
+    };
+    const res = await t.m.applyPlan(t.dir, [{ name: 'a.jpg', folder: 'Food' }]);
+    FileSystemFileHandle.prototype.move = savedMove;
+    FileSystemFileHandle.prototype.createWritable = savedCw;
+    return { res, tree: await t.tree(), old: await t.read('Food/a.jpg'), orig: await t.read('a.jpg') };
+  });
+  expect(r.res.failed).toHaveLength(1);
+  expect(r.res.moved).toEqual([]);
+  expect(r.tree).toEqual(['Food/', 'Food/a.jpg', 'a.jpg']);
+  expect([r.old, r.orig]).toEqual(['old content', 'new content']);
 });

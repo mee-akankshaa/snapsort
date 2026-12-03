@@ -28,7 +28,8 @@ export function cleanFolderName(raw) {
       return first.toUpperCase() + rest.join('').toLowerCase();
     })
     .join(' ');
-  if (RESERVED.test(s.toLowerCase())) s += ' Files';
+  // Windows reserves CON, CON.txt, ...: the part before the first dot decides.
+  if (RESERVED.test(s.split('.')[0].replace(/ +$/, '').toLowerCase())) s += ' Files';
   return s;
 }
 
@@ -120,24 +121,29 @@ async function relocate(parentDir, fileHandle, targetDir, desiredName) {
     }
   }
 
-  // Fallback: copy -> verify size -> remove original.
+  // Fallback: copy -> verify size -> remove original. Never writes to (or removes) a
+  // file we did not create: a target that appears or has content is skipped for the next free name.
   const file = await fileHandle.getFile();
-  let created = false;
-  try {
-    const target = await targetDir.getFileHandle(newName, { create: true });
-    created = true;
-    const writable = await target.createWritable();
-    await file.stream().pipeTo(writable);
-    const copied = await target.getFile();
-    if (copied.size !== file.size) {
-      throw new Error(`Copy of "${srcName}" is incomplete (${copied.size} of ${file.size} bytes)`);
+  let name = newName;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt > 0 || (await exists(targetDir, name))) name = await freeName(targetDir, desiredName || srcName);
+    if (await exists(targetDir, name)) continue;
+    const target = await targetDir.getFileHandle(name, { create: true });
+    if ((await target.getFile()).size !== 0) continue; // someone else's file: leave it alone
+    try {
+      await file.stream().pipeTo(await target.createWritable());
+      const copied = await target.getFile();
+      if (copied.size !== file.size) {
+        throw new Error(`Copy of "${srcName}" is incomplete (${copied.size} of ${file.size} bytes)`);
+      }
+      await parentDir.removeEntry(srcName);
+    } catch (e) {
+      await tryRemove(targetDir, name);
+      throw e;
     }
-    await parentDir.removeEntry(srcName);
-  } catch (e) {
-    if (created) await tryRemove(targetDir, newName);
-    throw e;
+    return name;
   }
-  return newName;
+  throw new Error(`Could not find a free name for "${srcName}"`);
 }
 
 async function folderHandle(dir, folderName, create) {
@@ -173,20 +179,32 @@ export async function applyPlan(dir, plan, onProgress) {
       failed.push({ name: item.name, error: errMsg(e) });
     }
     done++;
-    if (onProgress) onProgress({ done, total: plan.length, name: item.name });
-  }
-  // Folders we created that ended up empty (every move failed) are removed now.
-  const createdFolders = [];
-  for (const [lower, display] of touched) {
-    const f = await folderHandle(dir, display, false);
-    if (!f) continue;
     try {
-      await dir.removeEntry(f.name); // non-recursive: refuses if it has files
+      if (onProgress) onProgress({ done, total: plan.length, name: item.name });
     } catch (_) {
-      if (moved.some((m) => m.to.split('/')[0].toLowerCase() === lower)) createdFolders.push(f.name);
+      /* a broken UI callback must never lose the undo log */
     }
   }
-  return { moved, failed, createdFolders };
+  // Folders we created that ended up empty (every move failed) are removed now.
+  // Nothing here may throw: files are already moved and the caller needs `moved`.
+  const createdFolders = [];
+  const cleanupProblems = [];
+  for (const [lower, display] of touched) {
+    const hasMoved = moved.some((m) => m.to.split('/')[0].toLowerCase() === lower);
+    try {
+      const f = await folderHandle(dir, display, false);
+      if (!f) continue;
+      try {
+        await dir.removeEntry(f.name); // non-recursive: refuses if it has files
+      } catch (_) {
+        if (hasMoved) createdFolders.push(f.name);
+      }
+    } catch (e) {
+      cleanupProblems.push({ folder: display, error: errMsg(e) });
+      if (hasMoved) createdFolders.push(display);
+    }
+  }
+  return { moved, failed, createdFolders, cleanupProblems };
 }
 
 // createdFolders: names the app created during applyPlan; only those are removed (when empty).

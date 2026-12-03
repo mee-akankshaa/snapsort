@@ -45,7 +45,10 @@ public final class FolderNames {
             return OTHER;
         }
         s = titleCase(s);
-        if (RESERVED.matcher(s.toLowerCase(Locale.ROOT)).matches()) {
+        // Windows reserves CON, CON.txt, ...: the part before the first dot decides.
+        int dot = s.indexOf('.');
+        String stem = (dot < 0 ? s : s.substring(0, dot)).replaceAll(" +$", "");
+        if (RESERVED.matcher(stem.toLowerCase(Locale.ROOT)).matches()) {
             s = s + " Files";
         }
         return s;
