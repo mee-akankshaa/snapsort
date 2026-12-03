@@ -19,6 +19,7 @@ Built with **Java 21, Spring Boot 4 and Spring AI** (Google Gemini vision) and p
 - The sample-photo demo, on desktop and on a 390 px phone screen.
 - Limits, error messages and the privacy note.
 - Hosting: Render free plan in the **US (Oregon)** region. Gemini's free API refuses requests from Render's Singapore region ("User location is not supported"), so the app must stay in a supported region.
+- **Old deployment:** an earlier copy in Singapore, `snapsort-r1q1.onrender.com`, is still running on purpose. Its sample demo works, but its AI sorting doesn't, for the region reason above. Use the US link.
 
 ### What's left before it can be called fully finished, and how
 
@@ -29,7 +30,8 @@ Built with **Java 21, Spring Boot 4 and Spring AI** (Google Gemini vision) and p
 | 3 | **Firefox and Safari check of the sample demo.** | The demo copies photos into the browser's private storage, which older Safari versions handle differently. | Open the live site in Firefox and Safari (desktop and iPhone) and click through the sample demo. If Safari fails, it already shows "couldn't set up the sample photos"; a fallback that shows the stored plan without copying files would fix it. |
 | 4 | **Automatic deploys.** The Render service was created from the public repository URL, so a push to `main` does not redeploy. | Easy to forget a deploy after a fix. | Either click **Manual Deploy** after each push, or connect the GitHub account in Render (Settings → Build & Deploy) to turn on auto-deploy. |
 | 5 | **One flaky browser test.** `progressKeepsUpdatingAfterARerender` sometimes fails in a full run and always passes alone. | A flaky test hides real failures. | Wait for the progress text to change instead of a fixed point in time, or remove it: nothing in the UI can re-render during Apply any more. |
-| 6 | **Small known rough edges.** A double click on "Try sample photos" can start two copies; one receipt photo in the samples is only text, so the AI puts it in `Other`. | Cosmetic. | Disable the button while copying; swap that photo for a clearer CC0 receipt and rebuild `auto-result.json` with the `build-samples` profile. |
+| 6 | **The old Singapore deployment is still up.** | Someone with that link would see AI sorting fail. It costs nothing on the free plan. | Delete the `snapsort-r1q1` service in the Render dashboard (Settings → Delete Web Service) once nobody uses that link. |
+| 7 | **Small known rough edges.** A double click on "Try sample photos" can start two copies; one receipt photo in the samples is only text, so the AI puts it in `Other`. | Cosmetic. | Disable the button while copying; swap that photo for a clearer CC0 receipt and rebuild `auto-result.json` with the `build-samples` profile. |
 
 **Phase 2 ideas (not needed for "done"):** HEIC photos, sorting inside subfolders, a paid or self-hosted AI model for bigger folders, and keeping limits in a small store so they survive restarts.
 
