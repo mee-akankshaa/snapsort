@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: snapsort
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/info
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false # entered in the Render dashboard, never committed
