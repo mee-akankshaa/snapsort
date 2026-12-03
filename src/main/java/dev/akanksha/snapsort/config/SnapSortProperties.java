@@ -11,5 +11,6 @@ public record SnapSortProperties(
         @DefaultValue("300") int visitorDailyImages,
         @DefaultValue("10") int visitorRequestsPerMinute,
         @DefaultValue("450") int globalDailyRequests,
-        @DefaultValue("0.5") double minConfidence) {
+        @DefaultValue("0.5") double minConfidence,
+        @DefaultValue("40") int visitorDailyRequests) {
 }

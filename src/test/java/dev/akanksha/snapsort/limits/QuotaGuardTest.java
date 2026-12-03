@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class QuotaGuardTest {
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
-    private final QuotaGuard guard = new QuotaGuard(new SnapSortProperties("m", 12, 300, 10, 450, 0.5), clock);
+    private final QuotaGuard guard = new QuotaGuard(new SnapSortProperties("m", 12, 300, 10, 450, 0.5, 40), clock);
 
     @Test
     void stopsAt450RequestsPerDay() {
@@ -45,5 +45,13 @@ class QuotaGuardTest {
         assertThat(QuotaGuard.parseRetryDelay("retryDelay\\\":\\\"12.5s\\\"")).isEqualTo(Duration.ofMillis(12500));
         assertThat(QuotaGuard.parseRetryDelay("no delay here")).isEqualTo(Duration.ofSeconds(60));
         assertThat(QuotaGuard.parseRetryDelay(null)).isEqualTo(Duration.ofSeconds(60));
+    }
+
+    @Test
+    void hugeRetryDelayIsClamped() {
+        assertThat(QuotaGuard.parseRetryDelay("retryDelay\":\"99999999999s\"")).isEqualTo(Duration.ofHours(24));
+        assertThat(QuotaGuard.parseRetryDelay("retryDelay\":\"" + "9".repeat(400) + "s\"")).isEqualTo(Duration.ofHours(24));
+        guard.backOff(Duration.ofSeconds(Long.MAX_VALUE / 1000)); // must not throw
+        assertThatThrownBy(guard::acquire).isInstanceOf(LimitExceededException.class);
     }
 }

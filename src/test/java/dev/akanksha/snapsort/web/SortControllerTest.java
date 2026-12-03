@@ -53,7 +53,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.RequestBuilder;
 
 @EnableConfigurationProperties(SnapSortProperties.class)
-@WebMvcTest(value = SortController.class, properties = "snapsort.visitor-daily-images=20")
+@WebMvcTest(value = SortController.class, properties = {"snapsort.visitor-daily-images=20", "snapsort.visitor-daily-requests=3"})
 @Import({VisitorLimiter.class, SortControllerTest.TestClock.class})
 class SortControllerTest {
 
@@ -194,16 +194,46 @@ class SortControllerTest {
     }
 
     @Test
-    void visitorKeyIsFirstForwardedEntryElseRemoteAddress() throws Exception {
-        classify(body("LABELS", "[]", images(12)), "7.7.7.7, 10.0.0.1").andExpect(status().isOk());
-        classify(body("LABELS", "[]", images(9)), "7.7.7.7").andExpect(status().isTooManyRequests());
-        classify(body("LABELS", "[]", images(9)), "7.7.7.8").andExpect(status().isOk());
+    void visitorKeyIsTheLastForwardedEntryElseRemoteAddress() throws Exception {
+        classify(body("LABELS", "[]", images(12)), "1.1.1.1, 9.9.2.9").andExpect(status().isOk());
+        // rotating the client-supplied first entry does not escape the cap
+        classify(body("LABELS", "[]", images(9)), "2.2.2.2, 9.9.2.9").andExpect(status().isTooManyRequests());
+        classify(body("LABELS", "[]", images(9)), "1.1.1.1, 9.9.2.8").andExpect(status().isOk());
 
         // No header: falls back to remote address (127.0.0.1 in MockMvc)
         mvc.perform(post("/api/classify").contentType(MediaType.APPLICATION_JSON)
                 .content(body("LABELS", "[]", images(12)))).andExpect(status().isOk());
         mvc.perform(post("/api/classify").contentType(MediaType.APPLICATION_JSON)
                 .content(body("LABELS", "[]", images(9)))).andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void visitorDailyRequestCapCoversGroupCalls() throws Exception {
+        String json = "{\"labels\":[{\"label\":\"dog\",\"count\":3}]}";
+        for (int i = 0; i < 3; i++) {
+            mvc.perform(post("/api/group").contentType(MediaType.APPLICATION_JSON)
+                    .header("X-Forwarded-For", "9.9.4.1").content(json)).andExpect(status().isOk());
+        }
+        mvc.perform(post("/api/group").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Forwarded-For", "9.9.4.1").content(json))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.kind").value("VISITOR_DAILY"))
+                .andExpect(jsonPath("$.detail").value(CAP_COPY));
+    }
+
+    @Test
+    void noKeyDoesNotChargeTheVisitor() throws Exception {
+        org.mockito.Mockito.doThrow(new AiNotConfiguredException()).when(classifier).ensureConfigured();
+        org.mockito.Mockito.doThrow(new AiNotConfiguredException()).when(grouper).ensureConfigured();
+        classify(body("LABELS", "[]", images(5)), "9.9.3.1").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.detail").value("AI not configured"));
+        mvc.perform(post("/api/group").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Forwarded-For", "9.9.3.1").content("{\"labels\":[{\"label\":\"dog\",\"count\":3}]}"))
+                .andExpect(status().isServiceUnavailable());
+        mvc.perform(get("/api/limits").header("X-Forwarded-For", "9.9.3.1"))
+                .andExpect(jsonPath("$.remainingToday").value(20));
+        verifyNoInteractions(guard);
+        verify(classifier, org.mockito.Mockito.never()).classify(any());
     }
 
     @Test
@@ -234,7 +264,7 @@ class SortControllerTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.kind").value("GLOBAL_DAILY"))
                 .andExpect(header().string("Retry-After", "10800"));
-        verifyNoInteractions(classifier);
+        verify(classifier, org.mockito.Mockito.never()).classify(any());
     }
 
     @Test

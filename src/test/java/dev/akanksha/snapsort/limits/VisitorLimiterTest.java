@@ -13,7 +13,7 @@ class VisitorLimiterTest {
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-03T10:00:00Z"));
     private final VisitorLimiter limiter =
-            new VisitorLimiter(new SnapSortProperties("m", 12, 300, 10, 450, 0.5), clock);
+            new VisitorLimiter(new SnapSortProperties("m", 12, 300, 10, 450, 0.5, 40), clock);
 
     @Test
     void allows300ImagesPerVisitorPerDayThenRefuses() {
@@ -75,5 +75,33 @@ class VisitorLimiterTest {
             limiter.charge("1.1.1.1", 0);
         }
         assertThatThrownBy(() -> limiter.charge("1.1.1.1", 0)).isInstanceOf(LimitExceededException.class);
+    }
+
+    @Test
+    void limitsLookupDoesNotCreateState() {
+        assertThat(limiter.remainingToday("8.8.8.8")).isEqualTo(300);
+        assertThat(limiter.trackedVisitors()).isZero();
+    }
+
+    @Test
+    void visitorMapStaysBounded() {
+        VisitorLimiter small = new VisitorLimiter(new SnapSortProperties("m", 12, 300, 10, 450, 0.5, 40), clock, 100);
+        for (int i = 0; i < 1000; i++) {
+            small.charge("10.0." + (i / 250) + "." + (i % 250), 1);
+        }
+        assertThat(small.trackedVisitors()).isLessThanOrEqualTo(100);
+        // the most recent visitor is still tracked
+        assertThat(small.remainingToday("10.0.3.249")).isEqualTo(299);
+    }
+
+    @Test
+    void dailyRequestCapStopsAfter40RequestsEvenWithZeroImages() {
+        for (int i = 0; i < 40; i++) {
+            limiter.charge("1.1.1.1", 0);
+            clock.advance(Duration.ofSeconds(10));
+        }
+        assertThatThrownBy(() -> limiter.charge("1.1.1.1", 0))
+                .isInstanceOfSatisfying(LimitExceededException.class,
+                        e -> assertThat(e.kind()).isEqualTo(Kind.VISITOR_DAILY));
     }
 }

@@ -76,6 +76,11 @@ public class ImageClassifier {
         return new ClassifyResult(ids.stream().map(id -> fallback(req.mode(), id)).toList());
     }
 
+    /** Throws {@link AiNotConfiguredException} when no key is set; lets callers check before charging limits. */
+    public void ensureConfigured() {
+        client();
+    }
+
     private ChatClient client() {
         if (fixedClient != null) {
             return fixedClient;

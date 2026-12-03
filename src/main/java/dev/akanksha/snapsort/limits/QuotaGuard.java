@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 public class QuotaGuard {
 
     static final Duration DEFAULT_BACKOFF = Duration.ofSeconds(60);
+    static final Duration MAX_BACKOFF = Duration.ofHours(24);
     private static final Pattern RETRY_DELAY = Pattern.compile("retryDelay\\W+(\\d+(?:\\.\\d+)?)s");
 
     private final SnapSortProperties props;
@@ -52,6 +53,9 @@ public class QuotaGuard {
     /** Refuses every AI request for {@code delay} (after Gemini said 429). */
     public synchronized void backOff(Duration delay) {
         Duration d = delay == null || delay.isNegative() || delay.isZero() ? DEFAULT_BACKOFF : delay;
+        if (d.compareTo(MAX_BACKOFF) > 0) {
+            d = MAX_BACKOFF;
+        }
         Instant until = clock.instant().plus(d);
         if (until.isAfter(blockedUntil)) {
             blockedUntil = until;
@@ -63,7 +67,8 @@ public class QuotaGuard {
         if (text != null) {
             Matcher m = RETRY_DELAY.matcher(text);
             if (m.find()) {
-                return Duration.ofMillis((long) Math.ceil(Double.parseDouble(m.group(1)) * 1000));
+                double seconds = Math.min(Double.parseDouble(m.group(1)), MAX_BACKOFF.toSeconds());
+                return Duration.ofMillis((long) Math.ceil(seconds * 1000));
             }
         }
         return DEFAULT_BACKOFF;

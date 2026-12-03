@@ -28,7 +28,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 
 class ImageClassifierTest {
 
-    private static final SnapSortProperties PROPS = new SnapSortProperties(null, 12, 300, 10, 450, 0.5);
+    private static final SnapSortProperties PROPS = new SnapSortProperties(null, 12, 300, 10, 450, 0.5, 40);
 
     private final ChatModel chatModel = mock(ChatModel.class);
     private final ImageClassifier classifier;

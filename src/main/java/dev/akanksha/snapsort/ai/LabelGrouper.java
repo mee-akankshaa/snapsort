@@ -152,6 +152,11 @@ public class LabelGrouper {
         return label == null ? "" : label.strip().toLowerCase(Locale.ROOT);
     }
 
+    /** Throws {@link AiNotConfiguredException} when no key is set; lets callers check before charging limits. */
+    public void ensureConfigured() {
+        client();
+    }
+
     private ChatClient client() {
         if (fixedClient != null) {
             return fixedClient;

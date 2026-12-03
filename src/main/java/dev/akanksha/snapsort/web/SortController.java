@@ -31,7 +31,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The AI endpoints. Order per request: validate, charge the visitor (images + rate), take one
+ * The AI endpoints. Order per request: validate, check AI is configured, charge the visitor
+ * (one request + images + rate; both endpoints), take one
  * global AI request, call the model. A model failure is not refunded (kept simple on purpose).
  * Logs hold counts and outcomes only, never names or bytes.
  */
@@ -78,6 +79,7 @@ class SortController {
     ClassifyOut classify(@RequestBody ClassifyIn in, HttpServletRequest http) {
         ClassifyRequest req = validate(in);
         String visitor = visitorKey(http);
+        classifier.ensureConfigured();
         limiter.charge(visitor, req.images().size());
         guard.acquire();
         ClassifyResult result = callModel(() -> classifier.classify(req));
@@ -97,6 +99,7 @@ class SortController {
             }
             labels.add(l);
         }
+        grouper.ensureConfigured();
         limiter.charge(visitorKey(http), 0);
         guard.acquire();
         GroupResult result = callModel(() -> grouper.group(labels));
@@ -174,7 +177,8 @@ class SortController {
                 log.warn("Gemini quota hit (429), backing off {}s", delay.toSeconds());
                 throw new LimitExceededException(Kind.GLOBAL_DAILY, delay);
             }
-            log.warn("AI call failed: {}", e.getClass().getSimpleName());
+            log.warn("AI call failed: {}{}", e.getClass().getSimpleName(),
+                    api != null ? " (HTTP " + api.code() + ")" : "");
             throw new AiUnavailableException(e);
         }
     }
@@ -188,13 +192,16 @@ class SortController {
         return null;
     }
 
-    /** First X-Forwarded-For entry (we sit behind Render's proxy), else the socket address. */
+    /**
+     * The LAST X-Forwarded-For entry: Render's proxy appends the real client address, while anything
+     * before it is client-supplied and spoofable. No header: the socket address.
+     */
     static String visitorKey(HttpServletRequest http) {
         String xff = http.getHeader("X-Forwarded-For");
         if (xff != null) {
-            String first = xff.split(",", 2)[0].trim();
-            if (!first.isEmpty()) {
-                return first.length() > MAX_VISITOR_KEY ? first.substring(0, MAX_VISITOR_KEY) : first;
+            String last = xff.substring(xff.lastIndexOf(',') + 1).trim();
+            if (!last.isEmpty()) {
+                return last.length() > MAX_VISITOR_KEY ? last.substring(0, MAX_VISITOR_KEY) : last;
             }
         }
         return http.getRemoteAddr();
