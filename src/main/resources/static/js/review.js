@@ -126,6 +126,11 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
       box.append(el('p', { textContent: `${plural(result.failed.length, 'image', 'images')} could not be moved and stayed where ${result.failed.length === 1 ? 'it was' : 'they were'}:` }));
       box.append(el('ul', { className: 'fails' }, ...result.failed.map((f) => el('li', { textContent: `${f.name}: ${f.error}` }))));
     }
+    const warned = result.moved.filter((m) => m.warning);
+    if (warned.length) {
+      box.append(el('p', { textContent: `${plural(warned.length, 'image was', 'images were')} moved, but we could not confirm it. Check the folder; Undo will report any that are missing:` }));
+      box.append(el('ul', { className: 'fails' }, ...warned.map((m) => el('li', { textContent: m.warning }))));
+    }
     const cp = result.cleanupProblems?.length || 0;
     if (cp) box.append(el('p', { className: 'note', textContent: `${plural(cp, 'folder', 'folders')} could not be tidied up. Your images are safe.` }));
     return box;

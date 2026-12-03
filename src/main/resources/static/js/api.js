@@ -4,7 +4,7 @@ export class ApiError extends Error {
     super(detail || `Request failed (${status})`);
     this.name = 'ApiError';
     this.status = status;
-    this.kind = kind; // VISITOR_DAILY | VISITOR_RATE | GLOBAL_DAILY on 429
+    this.kind = kind; // VISITOR_DAILY | VISITOR_RATE | GLOBAL_DAILY | GLOBAL_BUSY on 429
     this.detail = detail;
     this.retryAfter = retryAfter; // seconds, from the Retry-After header
   }

@@ -354,4 +354,61 @@ class SortControllerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.status").value(413));
     }
+
+    @Test
+    void moreThanTwentyCategoriesIs400() throws Exception {
+        String cats = IntStream.range(0, 21).mapToObj(i -> "\"Cat" + i + "\"").collect(Collectors.joining(",", "[", "]"));
+        classify(body("CATEGORIES", cats, image("i0", jpeg(10))), "9.9.20.1")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Use at most 20 categories"));
+        verifyNoInteractions(classifier);
+    }
+
+    @Test
+    void twentyCategoriesAreAccepted() throws Exception {
+        String cats = IntStream.range(0, 20).mapToObj(i -> "\"Cat" + i + "\"").collect(Collectors.joining(",", "[", "]"));
+        classify(body("CATEGORIES", cats, image("i0", jpeg(10))), "9.9.20.2").andExpect(status().isOk());
+    }
+
+    @Test
+    void longCategoryIsCutToFortyChars() throws Exception {
+        classify(body("CATEGORIES", "[\"" + "a".repeat(200) + "\"]", image("i0", jpeg(10))), "9.9.20.3")
+                .andExpect(status().isOk());
+        ArgumentCaptor<ClassifyRequest> cap = ArgumentCaptor.forClass(ClassifyRequest.class);
+        verify(classifier).classify(cap.capture());
+        assertThat(cap.getValue().categories().get(0)).hasSize(40);
+    }
+
+    @Test
+    void groupWithMoreThanThreeHundredLabelsIs400() throws Exception {
+        String labels = IntStream.range(0, 301).mapToObj(i -> "{\"label\":\"l" + i + "\",\"count\":1}")
+                .collect(Collectors.joining(",", "{\"labels\":[", "]}"));
+        mvc.perform(post("/api/group").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Forwarded-For", "9.9.20.4").content(labels))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(grouper);
+    }
+
+    @Test
+    void groupLabelsAreSanitisedAndCutToSixtyChars() throws Exception {
+        String json = "{\"labels\":[{\"label\":\"" + "a".repeat(200) + "\",\"count\":2},"
+                + "{\"label\":\"do/g:\\\\ x\",\"count\":1}]}";
+        mvc.perform(post("/api/group").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Forwarded-For", "9.9.20.5").content(json))
+                .andExpect(status().isOk());
+        ArgumentCaptor<List<LabelCount>> cap = ArgumentCaptor.forClass(List.class);
+        verify(grouper).group(cap.capture());
+        assertThat(cap.getValue()).containsExactly(new LabelCount("a".repeat(60), 2), new LabelCount("do g x", 1));
+    }
+
+    @Test
+    void shortGeminiBackOffSaysBusyNotQuotaUsedUp() throws Exception {
+        given(classifier.classify(any())).willThrow(new ClientException(429, "RESOURCE_EXHAUSTED",
+                "Quota exceeded {\"retryDelay\":\"30s\"}"));
+        classify(body("LABELS", "[]", image("i0", jpeg(10))), "9.9.20.6")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.kind").value("GLOBAL_BUSY"))
+                .andExpect(jsonPath("$.detail").value("The demo's AI is busy, try again in a minute."))
+                .andExpect(header().string("Retry-After", "30"));
+    }
 }

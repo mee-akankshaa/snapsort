@@ -6,7 +6,7 @@ Built with **Java 21, Spring Boot 4 and Spring AI** (Google Gemini vision) and p
 
 > **Project status**
 > - **Live:** **[LIVE_URL](LIVE_URL)** (free Render instance: the first visit after a quiet spell takes about a minute to wake up).
-> - **Phase 1:** complete. 112 server tests and 55 browser tests pass.
+> - **Phase 1:** complete. 118 server tests and 59 browser tests pass.
 > - **Tried for real:** a folder of 40 mixed images sorted with the real Gemini key in both modes, in about 25 seconds each, using 5 AI requests (AI-chosen folders) or 4 (your own categories). Peak memory was 242 MB inside a 512 MB limit.
 > - **Screenshots:** taken from that real run.
 
@@ -73,7 +73,7 @@ undo log (in the browser)
 
 - **Your own categories:** each batch asks the model to pick one of your categories (or `Other`) per image, with a confidence. Below 0.5 the image goes to `Other`.
 - **AI-chosen folders, two passes:** first every image gets a short label ("beach", "receipt", "dog"). Then one text-only request groups the distinct labels into 3 to 8 folders. That keeps folder names consistent across batches. If the model's reply is invalid, it is retried once, then each label becomes its own folder.
-- **Every reply is checked on the server:** every id must come back exactly once, with a known category. Folder names are cleaned the same way on the server and in the browser (no `/ \ : * ? " < > |`, no leading or trailing dots, at most 40 characters, Title Case, Windows device names like `CON` get " Files" added).
+- **Every reply is checked on the server:** an id the model leaves out, or a category that isn't on your list, becomes `Other`; a reply that can't be parsed is retried once, then everything in that batch goes to `Other`. Folder names are cleaned the same way on the server and in the browser (no `/ \ : * ? " < > |`, no leading or trailing dots, at most 40 characters, Title Case, Windows device names like `CON` get " Files" added).
 - **Safe moves:** if the browser can move the file directly it does, and checks the result. Otherwise it copies the bytes into the new folder, checks the size matches, and only then deletes the original. If any step fails, the partial copy is removed and the original stays. A name that's already taken becomes `name (1).jpg`.
 
 ### Main API
@@ -90,14 +90,15 @@ Errors are problem JSON: 400 (bad request), 413 (body over 2 MB), 429 (limit, wi
 ## Privacy
 
 - Only 384 px previews leave your computer. Your original files, and their names, never do.
-- The server keeps nothing: no images, no results, no file names in the logs.
+- The server keeps nothing: no images, no results, no file names in the logs. Visitor IP addresses are held in memory only, to count the limits, and are forgotten on restart.
 - **On Google's free tier, Google may use what is sent to improve its products.** The app says this and waits for you to continue before sending anything.
 - The Gemini key lives only on the server (a Render environment variable, or a git-ignored `.env` locally).
 
 ## Limits
 
-- **Per visitor:** 300 images and 40 AI requests a day, and 10 requests a minute. When the daily limit is reached: *"Daily demo limit reached. The sample photos still work, or run it locally with your own key."*
+- **Per visitor:** 300 images and 40 AI requests a day, and 10 requests a minute. If the per-minute limit is hit mid-run, the app waits the few seconds it asks for (at most 60) and retries by itself. When the daily limit is reached: *"Daily demo limit reached. The sample photos still work, or run it locally with your own key."*
 - **For everyone:** the server stops calling Gemini before its daily free quota (450 requests) runs out, and backs off when Gemini answers 429.
+- **Request size:** at most 20 categories (each cut to 40 characters), and at most 300 distinct labels (60 characters each) for the grouping step.
 - **Bigger folders:** if a folder has more images than you have left today, the first ones by name are sorted and the rest are left alone, and the app says so.
 - **Limit reached mid-run:** nothing moves. You can Continue later, or apply what was already sorted (with your own categories).
 
@@ -136,7 +137,7 @@ docker build -t snapsort .
 docker run --rm -p 8080:8080 --env-file .env snapsort
 # open http://localhost:8080 in Chrome or Edge
 
-# 3. Tests (no key needed)
+# 3. Tests (no key needed; the browser tests also need python3, which serves the static files)
 ./mvnw test
 cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
@@ -149,8 +150,10 @@ To rebuild the stored sample result (uses the key, 4 AI requests):
 ```
 src/main/java/dev/akanksha/snapsort/
   ai/        ImageClassifier, LabelGrouper, prompts, JSON parsing
+  config/    properties (limits, model), Gemini and clock wiring
+  limits/    VisitorLimiter, QuotaGuard (per-visitor and global limits)
   sort/      FolderNames (shared cleaning rule)
-  web/       SortController, VisitorLimiter, QuotaGuard, error handling, body-size filter
+  web/       SortController, InfoController, error handling, body-size filter
   tools/     SampleResultBuilder (build-samples profile only)
 src/main/resources/static/
   js/        fsops.js (moves, undo), thumbs.js, api.js, planner.js, review.js, app.js

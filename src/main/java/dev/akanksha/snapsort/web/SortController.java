@@ -20,6 +20,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -42,7 +44,8 @@ class SortController {
     private static final Logger log = LoggerFactory.getLogger(SortController.class);
     private static final Pattern ID = Pattern.compile("i\\d{1,2}");
     private static final int MAX_THUMB_BYTES = 100 * 1024;
-    private static final int MAX_LABELS = 500;
+    private static final int MAX_LABELS = 300;
+    private static final int MAX_CATEGORIES = 20;
     private static final int MAX_VISITOR_KEY = 64;
 
     private final ImageClassifier classifier;
@@ -92,13 +95,16 @@ class SortController {
         if (in == null || in.labels() == null || in.labels().isEmpty() || in.labels().size() > MAX_LABELS) {
             throw new BadRequestException("Send between 1 and " + MAX_LABELS + " labels");
         }
-        List<LabelCount> labels = new ArrayList<>();
+        Map<String, Integer> merged = new LinkedHashMap<>();
         for (LabelCount l : in.labels()) {
-            if (l == null || l.label() == null || l.label().isBlank() || l.count() < 1) {
+            String label = l == null ? "" : ImageClassifier.cleanLabel(l.label());
+            if (label.isEmpty() || l.count() < 1) {
                 throw new BadRequestException("Each label needs a name and a count of at least 1");
             }
-            labels.add(l);
+            merged.merge(label, l.count(), Integer::sum);
         }
+        List<LabelCount> labels = new ArrayList<>();
+        merged.forEach((label, count) -> labels.add(new LabelCount(label, count)));
         grouper.ensureConfigured();
         limiter.charge(visitorKey(http), 0);
         guard.acquire();
@@ -125,6 +131,9 @@ class SortController {
         }
         List<String> categories = List.of();
         if (in.mode() == Mode.CATEGORIES) {
+            if (in.categories() != null && in.categories().size() > MAX_CATEGORIES) {
+                throw new BadRequestException("Use at most " + MAX_CATEGORIES + " categories");
+            }
             categories = FolderNames.cleanAll(in.categories());
             if (categories.isEmpty()) {
                 throw new BadRequestException("Send at least one category");

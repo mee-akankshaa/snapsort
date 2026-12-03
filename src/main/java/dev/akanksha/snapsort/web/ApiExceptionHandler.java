@@ -26,6 +26,8 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     static final String VISITOR_CAP_COPY =
             "Daily demo limit reached. The sample photos still work, or run it locally with your own key.";
 
+    private static final java.time.Duration BUSY_MAX = java.time.Duration.ofMinutes(2);
+
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
     @ExceptionHandler(ConstraintViolationException.class)
@@ -55,13 +57,15 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(LimitExceededException.class)
     ResponseEntity<ProblemDetail> limit(LimitExceededException e) {
-        String detail = switch (e.kind()) {
+        // A short global back-off (Gemini's per-minute limit) is "busy", not "quota used up".
+        boolean busy = e.kind() == LimitExceededException.Kind.GLOBAL_DAILY && e.retryAfter().compareTo(BUSY_MAX) <= 0;
+        String detail = busy ? "The demo's AI is busy, try again in a minute." : switch (e.kind()) {
             case VISITOR_DAILY -> VISITOR_CAP_COPY;
             case VISITOR_RATE -> "Too many requests, wait a moment and try again.";
             case GLOBAL_DAILY -> "The demo's AI quota is used up for now. Try again later.";
         };
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, detail);
-        pd.setProperty("kind", e.kind().name());
+        pd.setProperty("kind", busy ? "GLOBAL_BUSY" : e.kind().name());
         long seconds = Math.max(1, (e.retryAfter().toMillis() + 999) / 1000);
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(seconds))

@@ -173,6 +173,53 @@ test('limitMidRunOffersContinueAndMovesNothing', async ({ page }) => {
   expect(await page.evaluate(() => window.__tree())).toEqual(before);
 });
 
+test('visitorRateLimitWaitsAndRetriesTheSameBatchAutomatically', async ({ page }) => {
+  await mockApi(page);
+  await setup(page, imgs(5));
+  let calls = 0;
+  await page.unroute('**/api/classify');
+  await page.route('**/api/classify', (r) => {
+    const body = r.request().postDataJSON();
+    api.classify.push(body);
+    if (++calls === 1) {
+      return r.fulfill({
+        status: 429, headers: { 'Retry-After': '1' },
+        json: { title: 'Too Many Requests', status: 429, kind: 'VISITOR_RATE', detail: 'slow down' },
+      });
+    }
+    r.fulfill({ json: { items: body.images.map((im) => ({ id: im.id, value: 'A', confidence: 1 })), remainingToday: 5 } });
+  });
+  await throughPrivacy(page);
+  await page.getByLabel('Your categories (optional)').fill('a, b');
+  await page.getByRole('button', { name: 'Sort my images' }).click();
+  await expect(page.locator('#progress')).toContainText('Waiting a few seconds for the free AI limit');
+  await expect(page.locator('#step-plan')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('#plan .thumbs img')).toHaveCount(5);
+  expect(calls).toBe(2);
+  expect(api.classify[1].images.map((i) => i.id)).toEqual(api.classify[0].images.map((i) => i.id));
+});
+
+test('onlyOtherAsCategoryMeansAiChosenMode', async ({ page }) => {
+  await mockApi(page);
+  await setup(page, imgs(3));
+  await throughPrivacy(page);
+  await page.getByLabel('Your categories (optional)').fill(' other , OTHER');
+  await page.getByRole('button', { name: 'Sort my images' }).click();
+  await expect(page.locator('#step-plan')).toBeVisible();
+  expect(api.classify[0].mode).toBe('LABELS');
+  expect(api.group.length).toBe(1);
+});
+
+test('moreThanTwentyCategoriesIsExplainedInTheBrowser', async ({ page }) => {
+  await mockApi(page);
+  await setup(page, imgs(3));
+  await throughPrivacy(page);
+  await page.getByLabel('Your categories (optional)').fill(Array.from({ length: 21 }, (_, i) => `c${i}`).join(', '));
+  await page.getByRole('button', { name: 'Sort my images' }).click();
+  await expect(page.locator('#sort-error')).toContainText('at most 20 categories');
+  expect(api.classify.length).toBe(0);
+});
+
 test('undecodableImageIsSkippedNotACrash', async ({ page }) => {
   await mockApi(page);
   await setup(page, { ...imgs(2), 'broken.jpg': 'text' });

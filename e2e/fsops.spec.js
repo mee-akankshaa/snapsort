@@ -171,6 +171,39 @@ test('a move() that reports success but does nothing is an error and keeps the o
   expect(r.tree).not.toContain('Food/a.jpg');
 });
 
+test('a move that happened but cannot be verified is still recorded (with a warning) and undo brings it back', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const t = window.__t;
+    await t.put('a.jpg', 'payload');
+    const savedMove = FileSystemFileHandle.prototype.move;
+    const savedGet = FileSystemDirectoryHandle.prototype.getFileHandle;
+    FileSystemFileHandle.prototype.move = async function (...args) {
+      await savedMove.apply(this, args); // really moves
+      FileSystemDirectoryHandle.prototype.getFileHandle = async function () { // verification throws once
+        FileSystemDirectoryHandle.prototype.getFileHandle = savedGet;
+        throw new Error('flaky check');
+      };
+    };
+    let res;
+    try {
+      res = await t.m.applyPlan(t.dir, [{ name: 'a.jpg', folder: 'Food' }]);
+    } finally {
+      FileSystemFileHandle.prototype.move = savedMove;
+      FileSystemDirectoryHandle.prototype.getFileHandle = savedGet;
+    }
+    const afterApply = await t.tree();
+    const u = await t.m.undo(t.dir, res.moved, res.createdFolders);
+    return { res, afterApply, u, tree: await t.tree() };
+  });
+  expect(r.res.failed).toEqual([]);
+  expect(r.res.moved).toHaveLength(1);
+  expect(r.res.moved[0]).toMatchObject({ from: 'a.jpg', to: 'Food/a.jpg' });
+  expect(r.res.moved[0].warning).toBeTruthy();
+  expect(r.afterApply).toEqual(['Food/', 'Food/a.jpg']);
+  expect(r.u.restored).toBe(1);
+  expect(r.tree).toEqual(['a.jpg']);
+});
+
 for (const mode of ['throws mid-write', 'silently truncates']) {
   test(`failedWriteLeavesOriginalAndNoPartialCopy (${mode})`, async ({ page }) => {
     const r = await page.evaluate(async (mode) => {

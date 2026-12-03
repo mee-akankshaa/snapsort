@@ -4,6 +4,11 @@ import { makeThumb } from './thumbs.js';
 import * as api from './api.js';
 
 export const BATCH = 12;
+export const MAX_CATEGORIES = 20;
+const MAX_WAIT_S = 60;
+const DEFAULT_WAIT_S = 10;
+const MAX_RATE_RETRIES = 5; // in a row, per batch
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const UNREADABLE = "couldn't read this image";
 
 function asApiError(e) {
@@ -22,6 +27,10 @@ export async function buildPlan(images, categories, { onProgress = () => {} } = 
     if (!String(raw).trim()) continue;
     const c = cleanFolderName(raw);
     if (!cats.includes(c)) cats.push(c);
+  }
+  if (cats.length === 1 && cats[0].toLowerCase() === 'other') cats.length = 0; // "Other" alone = let the AI choose
+  if (cats.length > MAX_CATEGORIES) {
+    throw new api.ApiError({ status: 400, detail: `Use at most ${MAX_CATEGORIES} categories.` });
   }
   const mode = cats.length ? 'CATEGORIES' : 'LABELS';
 
@@ -63,11 +72,22 @@ export async function buildPlan(images, categories, { onProgress = () => {} } = 
       if (ready.length) {
         const byId = new Map(ready.map((e, i) => [`i${i}`, e]));
         let res;
-        try {
-          res = await api.classify(mode, cats, ready.map((e, i) => ({ id: `i${i}`, jpeg: e.jpeg })));
-        } catch (err) {
-          stopped = asApiError(err);
-          return;
+        for (let tries = 0; ; tries++) {
+          try {
+            res = await api.classify(mode, cats, ready.map((e, i) => ({ id: `i${i}`, jpeg: e.jpeg })));
+            break;
+          } catch (err) {
+            const ae = asApiError(err);
+            // The per-minute limit lifts in seconds: wait it out and retry the same batch.
+            if (ae.status === 429 && ae.kind === 'VISITOR_RATE' && tries < MAX_RATE_RETRIES) {
+              const secs = Math.min(MAX_WAIT_S, Math.max(1, ae.retryAfter ?? DEFAULT_WAIT_S));
+              onProgress({ done: finished(), total: entries.length, waiting: true });
+              await sleep(secs * 1000);
+              continue;
+            }
+            stopped = ae;
+            return;
+          }
         }
         for (const [id, e] of byId) {
           const item = res.items.find((x) => x.id === id);

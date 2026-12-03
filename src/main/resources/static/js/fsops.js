@@ -99,7 +99,8 @@ async function tryRemove(dir, name) {
 
 // Moves a file into targetDir. parentDir is where the file lives now.
 // desiredName defaults to the current name (numbered when taken). Returns the final name. On failure the original stays and any partial copy is removed.
-async function relocate(parentDir, fileHandle, targetDir, desiredName) {
+// info.warning is set when move() resolved but the result could not be confirmed (the file did move).
+async function relocate(parentDir, fileHandle, targetDir, desiredName, info = {}) {
   const srcName = fileHandle.name;
   const newName = await freeName(targetDir, desiredName || srcName);
 
@@ -112,11 +113,19 @@ async function relocate(parentDir, fileHandle, targetDir, desiredName) {
       else throw e;
     }
     if (!unsupported) {
-      const sourceGone = !(await exists(parentDir, srcName));
-      const targetThere = await exists(targetDir, newName);
-      if (!sourceGone || !targetThere) {
-        throw new Error(`Move of "${srcName}" could not be verified`);
+      // move() resolved. If the source is still there, nothing moved: an error. If the check itself
+      // fails or the target is not seen, the file may well have moved: report it (undo covers it).
+      let sourceGone;
+      let targetThere;
+      try {
+        sourceGone = !(await exists(parentDir, srcName));
+        targetThere = sourceGone && (await exists(targetDir, newName));
+      } catch (e) {
+        info.warning = `Moved "${srcName}", but could not confirm it (${errMsg(e)})`;
+        return newName;
       }
+      if (!sourceGone) throw new Error(`Move of "${srcName}" could not be verified`);
+      if (!targetThere) info.warning = `Moved "${srcName}", but could not find it in the new folder to confirm`;
       return newName;
     }
   }
@@ -157,8 +166,9 @@ async function folderHandle(dir, folderName, create) {
 export async function moveInto(dir, fileHandle, folderName) {
   const from = fileHandle.name;
   const folder = await folderHandle(dir, folderName, true);
-  const finalName = await relocate(dir, fileHandle, folder);
-  return { from, to: `${folder.name}/${finalName}` };
+  const info = {};
+  const finalName = await relocate(dir, fileHandle, folder, undefined, info);
+  return info.warning ? { from, to: `${folder.name}/${finalName}`, warning: info.warning } : { from, to: `${folder.name}/${finalName}` };
 }
 
 export async function applyPlan(dir, plan, onProgress) {

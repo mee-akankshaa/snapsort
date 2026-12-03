@@ -30,6 +30,7 @@ import tools.jackson.databind.JsonNode;
 public class ImageClassifier {
 
     private static final Logger log = LoggerFactory.getLogger(ImageClassifier.class);
+    private static final int MAX_LABEL_CHARS = 60;
     private static final int MAX_LABEL_WORDS = 3;
 
     private final ObjectProvider<ChatModel> modelProvider;
@@ -145,7 +146,13 @@ public class ImageClassifier {
     }
 
     private static Item labelItem(String id, JsonNode n) {
-        String[] words = FolderNames.sanitize(n.path("label").asString("")).toLowerCase(Locale.ROOT).split(" ");
+        String label = cleanLabel(n.path("label").asString(""));
+        return label.isEmpty() ? fallback(Mode.LABELS, id) : new Item(id, label, 1.0);
+    }
+
+    /** The label rule: forbidden chars out, lowercase, at most MAX_LABEL_WORDS words and 60 chars. Empty if nothing is left. */
+    public static String cleanLabel(String raw) {
+        String[] words = FolderNames.sanitize(raw == null ? "" : raw).toLowerCase(Locale.ROOT).split(" ");
         List<String> kept = new ArrayList<>();
         for (String w : words) {
             String word = w.replaceAll("^\\.+|\\.+$", "");
@@ -153,7 +160,11 @@ public class ImageClassifier {
                 kept.add(word);
             }
         }
-        return kept.isEmpty() ? fallback(Mode.LABELS, id) : new Item(id, String.join(" ", kept), 1.0);
+        String joined = String.join(" ", kept);
+        if (joined.length() > MAX_LABEL_CHARS) {
+            joined = joined.substring(0, MAX_LABEL_CHARS).strip();
+        }
+        return joined;
     }
 
     private static Item fallback(Mode mode, String id) {

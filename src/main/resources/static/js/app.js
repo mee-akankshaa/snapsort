@@ -159,7 +159,7 @@ function sortError(text) {
 }
 
 // Live AI is out of quota or unavailable: the sample demo offers the stored run instead.
-const quotaOut = (e) => e && (e.status === 503 || (e.status === 429 && e.kind !== 'VISITOR_RATE'));
+const quotaOut = (e) => e && (e.status === 503 || (e.status === 429 && e.kind !== 'VISITOR_RATE' && e.kind !== 'GLOBAL_BUSY'));
 
 async function sort() {
   const categories = $('cats').value.split(',').map((s) => s.trim()).filter(Boolean);
@@ -175,10 +175,12 @@ async function sort() {
   const text = $('progress');
   try {
     const plan = await buildPlan(picked.images, categories, {
-      onProgress: ({ done, total }) => {
+      onProgress: ({ done, total, waiting }) => {
         bar.max = Math.max(1, total);
         bar.value = done;
-        text.textContent = `Looked at ${done} of ${total} images`;
+        text.textContent = waiting
+          ? `Looked at ${done} of ${total} images. Waiting a few seconds for the free AI limit…`
+          : `Looked at ${done} of ${total} images`;
       },
     });
     if (demo && (plan.noQuota || quotaOut(plan.stopped))) {
