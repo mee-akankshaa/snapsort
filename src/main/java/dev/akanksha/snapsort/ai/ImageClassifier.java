@@ -144,7 +144,8 @@ public class ImageClassifier {
     }
 
     private Item categoryItem(String id, JsonNode n, List<String> allowed) {
-        double confidence = Math.max(0.0, Math.min(1.0, n.path("confidence").asDouble(0.0)));
+        double raw = n.path("confidence").asDouble(0.0);
+        double confidence = Double.isFinite(raw) ? Math.max(0.0, Math.min(1.0, raw)) : 0.0;
         String cleaned = FolderNames.clean(n.path("category").asString(""));
         String match = allowed.stream()
                 .filter(a -> a.equalsIgnoreCase(cleaned)).findFirst().orElse(FolderNames.OTHER);
@@ -155,11 +156,12 @@ public class ImageClassifier {
     }
 
     private static Item labelItem(String id, JsonNode n) {
-        String[] words = n.path("label").asString("").toLowerCase(Locale.ROOT).trim().split("\\s+");
+        String[] words = FolderNames.sanitize(n.path("label").asString("")).toLowerCase(Locale.ROOT).split(" ");
         List<String> kept = new ArrayList<>();
         for (String w : words) {
-            if (!w.isEmpty() && kept.size() < MAX_LABEL_WORDS) {
-                kept.add(w);
+            String word = w.replaceAll("^\\.+|\\.+$", "");
+            if (!word.isEmpty() && kept.size() < MAX_LABEL_WORDS) {
+                kept.add(word);
             }
         }
         return kept.isEmpty() ? fallback(Mode.LABELS, id) : new Item(id, String.join(" ", kept), 1.0);

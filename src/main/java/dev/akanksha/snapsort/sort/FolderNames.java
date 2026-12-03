@@ -22,13 +22,16 @@ public final class FolderNames {
     private FolderNames() {
     }
 
+    /** Forbidden/control chars become spaces, whitespace collapses, trimmed. No casing, length or Other rules. */
+    public static String sanitize(String raw) {
+        return raw == null ? "" : raw.replaceAll(FORBIDDEN_OR_CONTROL, " ").replaceAll("\\s+", " ").trim();
+    }
+
     public static String clean(String raw) {
         if (raw == null) {
             return OTHER;
         }
-        String s = raw.replaceAll(FORBIDDEN_OR_CONTROL, " ")
-                .replaceAll("\\s+", " ")
-                .trim();
+        String s = sanitize(raw);
         if (s.length() > MAX_LENGTH) {
             s = s.substring(0, MAX_LENGTH).trim();
         }

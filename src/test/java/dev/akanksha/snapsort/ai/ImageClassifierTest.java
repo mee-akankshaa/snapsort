@@ -129,6 +129,24 @@ class ImageClassifierTest {
     }
 
     @Test
+    void labelsAreSanitisedForFolderUse() {
+        replies("""
+                [{"id":"i0","label":"../../x"},{"id":"i1","label":"a/b"},
+                 {"id":"i2","label":"con:"},{"id":"i3","label":".."}]""");
+        ClassifyResult r = classifier.classify(new ClassifyRequest(Mode.LABELS, List.of(), thumbs(4)));
+        assertThat(r.items()).extracting(ClassifyResult.Item::value).containsExactly("x", "a b", "con", "other");
+        assertThat(r.items().get(3).confidence()).isZero();
+    }
+
+    @Test
+    void nanConfidenceBecomesOther() {
+        replies("[{\"id\":\"i0\",\"category\":\"Food\",\"confidence\":\"NaN\"}]");
+        ClassifyResult.Item it = classifier.classify(categories(1, "Food")).items().get(0);
+        assertThat(it.value()).isEqualTo("Other");
+        assertThat(it.confidence()).isZero();
+    }
+
+    @Test
     void promptListsOnlyIdsAndNoFileExtensions() {
         replies("[]");
         classifier.classify(categories(5, "Food"));
