@@ -1,5 +1,5 @@
 import { listImages, applyPlan, undo } from './fsops.js';
-import { renderReview } from './review.js';
+import { renderReview, mergeResumed } from './review.js';
 import { ApiError } from './api.js';
 import { buildPlan } from './planner.js';
 
@@ -12,6 +12,7 @@ let current = null; // latest plan, so its thumbnail URLs can be released
 function disposePlan() { current?.dispose(); current = null; }
 let picked = null; // {images, skipped}
 let pickedDir = null;
+let review = null; // current review element; getPlan() holds the visitor's edits
 let lastApply = null; // {moved, createdFolders} of the latest Apply, for Undo
 
 function show(step, { focus = true } = {}) {
@@ -44,7 +45,7 @@ function limitMessage(err) {
 }
 
 export function renderPlan(plan, container) {
-  container.replaceChildren(renderReview(plan, {
+  review = renderReview(plan, {
     onApply: async (p, onProgress) => {
       const r = await applyPlan(pickedDir, p.items.map(({ name, folder }) => ({ name, folder })), onProgress);
       lastApply = r;
@@ -57,7 +58,8 @@ export function renderPlan(plan, container) {
       h.textContent = { review: 'Your sorting plan', applying: 'Moving your images', done: 'All done', undoing: 'Putting images back', undone: 'Undone' }[phase] || 'Your sorting plan';
       $('continue').hidden = phase !== 'review' || !current?.stopped;
     },
-  }));
+  });
+  container.replaceChildren(review);
 }
 
 function showPlan(plan) {
@@ -80,9 +82,11 @@ function showPlan(plan) {
     cont.disabled = true;
     show('progress');
     try {
-      showPlan(await plan.resume());
+      const edited = review?.getPlan?.() ?? plan;
+      const next = await plan.resume();
+      showPlan(next.grouped ? mergeResumed(edited, next) : next);
     } catch (e) {
-      showPlan({ ...plan, stopped: new ApiError({ status: 0, detail: e?.message || 'Something went wrong.' }), pending: plan.pending });
+      showPlan({ ...(review?.getPlan?.() ?? plan), stopped: new ApiError({ status: 0, detail: e?.message || 'Something went wrong.' }), pending: plan.pending });
     }
     cont.disabled = false;
   };

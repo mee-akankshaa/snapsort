@@ -152,10 +152,10 @@ test('undoPutsEverythingBack', async ({ page }) => {
   await toReview(page);
   const before = await page.evaluate(() => window.__tree());
   await page.getByRole('button', { name: /^Apply/ }).click();
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(page.locator('.done')).toContainText('6 images are back where they were.');
   expect(await page.evaluate(() => window.__tree())).toEqual(before);
-  await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Start over' }).click();
   await expect(page.getByRole('button', { name: 'Choose folder' })).toBeVisible();
 });
@@ -169,7 +169,7 @@ test('applyReportsPerFileErrors', async ({ page }) => {
   await page.getByRole('button', { name: /^Apply/ }).click();
   await expect(page.locator('.done .big')).toHaveText('5 images sorted into 2 folders');
   await expect(page.locator('.fails')).toContainText('p01.png');
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(page.locator('.done')).toContainText('5 images are back where they were.');
   expect(await page.evaluate(() => window.__tree())).toEqual(['p00.png', 'p02.png', 'p03.png', 'p04.png', 'p05.png']);
 });
@@ -202,4 +202,74 @@ test('continueCatchShowsErrorAndKeepsContinueAvailable', async ({ page }) => {
   await expect(page.locator('#stop')).toBeVisible();
   await expect(page.locator('#stop')).toContainText('Nothing has been moved');
   await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled();
+});
+
+test('openRenameBlocksApply', async ({ page }) => {
+  await toReview(page);
+  const apply = page.getByRole('button', { name: /^Apply/ });
+  await page.getByRole('button', { name: 'Rename A' }).click();
+  await expect(apply).toBeDisabled();
+  await expect(page.locator('#rename-hint')).toHaveText('Save or cancel the rename first.');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(apply).toBeEnabled();
+  await expect(page.locator('#rename-hint')).toHaveCount(0);
+});
+
+test('progressKeepsUpdatingAfterARerender', async ({ page }) => {
+  await toReview(page);
+  await page.evaluate(() => {
+    const orig = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = async function (...a) { await new Promise((r) => setTimeout(r, 200)); return orig.apply(this, a); };
+  });
+  await page.getByRole('button', { name: /^Apply/ }).click();
+  await expect(page.locator('#apply-text')).toHaveText(/^Moved [1-5] of 6$/);
+  await expect(page.locator('.done .big')).toBeVisible();
+});
+
+test('startOverLabelAdmitsItEndsUndo', async ({ page }) => {
+  await toReview(page);
+  const before = await page.evaluate(() => window.__tree());
+  await page.getByRole('button', { name: /^Apply/ }).click();
+  await expect(page.getByRole('button', { name: 'Start over (ends Undo)' })).toBeVisible();
+  await expect(page.locator('.review')).toContainText('Undo stays available until you start over or close this tab.');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.locator('.done')).toContainText('6 images are back');
+  expect(await page.evaluate(() => window.__tree())).toEqual(before);
+});
+
+async function toStopped(page) {
+  await mockApi(page, { failClassifyOn: 2 });
+  await setup(page, imgs(30));
+  await throughPrivacy(page);
+  await page.getByLabel('Your categories (optional)').fill('a, b');
+  await page.getByRole('button', { name: 'Sort my images' }).click();
+  await expect(page.locator('#stop')).toBeVisible();
+}
+
+test('stoppedCategoriesPlanCanApplyWhatIsSorted', async ({ page }) => {
+  await toStopped(page);
+  await expect(page.getByRole('button', { name: 'Apply: move 12 images into 2 folders' })).toBeVisible();
+  await page.getByRole('button', { name: /^Apply/ }).click();
+  await expect(page.locator('.done .big')).toHaveText('12 images sorted into 2 folders');
+  const tree = await page.evaluate(() => window.__tree());
+  expect(tree.filter((n) => n.endsWith('/'))).toEqual(['A/', 'B/']);
+  expect(tree.filter((n) => !n.endsWith('/')).length).toBe(18);
+});
+
+test('continueKeepsEditsMadeSoFar', async ({ page }) => {
+  await toStopped(page);
+  await page.getByRole('button', { name: 'Rename A' }).click();
+  await page.getByLabel('New name for A').fill('Zed');
+  await page.getByLabel('New name for A').press('Enter');
+  await page.getByLabel('Move p01.png to…').selectOption('Zed');
+  await page.unroute('**/api/classify');
+  await page.route('**/api/classify', (r) => {
+    const body = r.request().postDataJSON();
+    r.fulfill({ json: { items: body.images.map((im) => ({ id: im.id, value: 'A', confidence: 1 })), remainingToday: 5 } });
+  });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.locator('#plan .thumb')).toHaveCount(30);
+  const h = await heads(page);
+  expect(h.map((x) => x.replace(/ \(\d+\)/, ''))).toEqual(['Zed', 'B', 'A']);
+  await expect(page.locator('.col[data-folder="Zed"] .thumb[data-name="p01.png"]')).toBeVisible();
 });

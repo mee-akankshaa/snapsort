@@ -51,6 +51,20 @@ export function moveItem(plan, name, folder) {
   return { ...plan, items, folders };
 }
 
+/** After Continue: keep the visitor's edits, add only newly classified items. */
+export function mergeResumed(edited, next) {
+  const known = new Set(edited.items.map((i) => i.name));
+  const items = [...edited.items];
+  const folders = [...edited.folders];
+  for (const i of next.items) {
+    if (known.has(i.name)) continue;
+    const f = folders.find((x) => sameName(x, i.folder));
+    if (!f) folders.push(i.folder);
+    items.push({ ...i, folder: f ?? i.folder });
+  }
+  return { ...next, items, folders };
+}
+
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
   e.append(...kids);
@@ -79,13 +93,13 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
   let undoResult = null;
   const root = el('div', { className: 'review' });
   const live = el('p', { className: 'sr-only', role: 'status' });
-  const readOnly = !plan.grouped || Boolean(plan.stopped) || plan.noQuota;
+  const readOnly = !plan.grouped;
 
   const setPhase = (p) => { phase = p; onPhase(p); };
   const busy = () => phase === 'applying' || phase === 'undoing';
 
-  function startOverButton() {
-    const b = el('button', { className: 'btn', type: 'button', textContent: 'Start over', disabled: busy() });
+  function startOverButton(label = 'Start over') {
+    const b = el('button', { className: 'btn', type: 'button', textContent: label, disabled: busy() });
     b.onclick = () => onStartOver?.();
     return b;
   }
@@ -98,6 +112,8 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
       box.append(el('p', { textContent: `${plural(result.failed.length, 'image', 'images')} could not be moved and stayed where ${result.failed.length === 1 ? 'it was' : 'they were'}:` }));
       box.append(el('ul', { className: 'fails' }, ...result.failed.map((f) => el('li', { textContent: `${f.name}: ${f.error}` }))));
     }
+    const cp = result.cleanupProblems?.length || 0;
+    if (cp) box.append(el('p', { className: 'note', textContent: `${plural(cp, 'folder', 'folders')} could not be tidied up. Your images are safe.` }));
     return box;
   }
 
@@ -130,10 +146,10 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
     };
     const row = el('div', { className: 'row' });
     if (result.moved.length) row.append(undoBtn);
-    row.append(startOverButton());
+    row.append(startOverButton('Start over (ends Undo)'));
     root.append(row);
     if (phase === 'undoing') root.append(el('p', { className: 'note', textContent: 'Putting your images back…' }));
-    else if (result.moved.length) root.append(el('p', { className: 'note', textContent: 'Undo stays available until you close this tab or start a new sort.' }));
+    else if (result.moved.length) root.append(el('p', { className: 'note', textContent: 'Undo stays available until you start over or close this tab.' }));
   }
 
   function column(folder) {
@@ -142,27 +158,32 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
     col.dataset.folder = folder;
     const head = el('div', { className: 'colhead' });
     if (editing === folder) {
-      const input = el('input', { type: 'text', value: folder, autocomplete: 'off' });
+      const input = el('input', { type: 'text', value: folder, autocomplete: 'off', disabled: busy() });
       input.setAttribute('aria-label', `New name for ${folder}`);
       const save = () => {
         try {
-          plan = renameFolder(plan, folder, input.value);
-          focusAfter = { rename: cleanFolderName(input.value) };
+          if (busy()) return;
+          const next = renameFolder(plan, folder, input.value);
+          const resolved = next.items.find((i) => plan.items.find((o) => o.name === i.name)?.folder === folder)?.folder ?? cleanFolderName(input.value);
+          plan = next;
+          focusAfter = { rename: resolved };
           editing = null; renameError = '';
-          live.textContent = `Renamed to ${cleanFolderName(input.value)}.`;
+          live.textContent = `Renamed to ${resolved}.`;
         } catch (e) {
           renameError = e.message;
         }
         render();
       };
       input.onkeydown = (ev) => {
+        if (busy()) return;
         if (ev.key === 'Enter') { ev.preventDefault(); save(); }
         if (ev.key === 'Escape') { editing = null; renameError = ''; focusAfter = { rename: folder }; render(); }
       };
-      const ok = el('button', { className: 'btn small', type: 'button', textContent: 'Save' });
+      const ok = el('button', { className: 'btn small', type: 'button', textContent: 'Save', disabled: busy() });
       ok.onclick = save;
-      const cancel = el('button', { className: 'btn small', type: 'button', textContent: 'Cancel' });
-      cancel.onclick = () => { editing = null; renameError = ''; focusAfter = { rename: folder }; render(); };
+      const cancel = el('button', { className: 'btn small', type: 'button', textContent: 'Cancel', disabled: busy() });
+      cancel.onclick = () => {
+        if (busy()) return; editing = null; renameError = ''; focusAfter = { rename: folder }; render(); };
       head.append(input, ok, cancel);
       focusAfter = { input };
       col.append(head);
@@ -200,7 +221,7 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
         sel.onchange = () => {
           if (!sel.value) return;
           plan = moveItem(plan, it.name, sel.value);
-          live.textContent = `Moved ${it.name} to ${sel.value}.`;
+          live.textContent = `Moved ${it.name} to ${plan.items.find((x) => x.name === it.name).folder}.`;
           focusAfter = { thumb: it.name };
           render();
         };
@@ -221,7 +242,7 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
         const cur = plan.items.find((i) => i.name === name);
         if (!cur || cur.folder === folder) return;
         plan = moveItem(plan, name, folder);
-        live.textContent = `Moved ${name} to ${folder}.`;
+        live.textContent = `Moved ${name} to ${plan.items.find((x) => x.name === name).folder}.`;
         focusAfter = { thumb: name };
         render();
       };
@@ -242,10 +263,12 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
       root.append(el('div', { className: 'row' }, startOverButton()), el('p', { className: 'note', textContent: 'Nothing has been moved yet.' }));
     } else {
       root.append(el('p', { className: 'hint', textContent: 'Drag a thumbnail to another column to change its category, or use its "Move to…" menu.' }));
-      const apply = el('button', { className: 'btn primary', type: 'button', id: 'apply', textContent: applyLabel(plan), disabled: busy() || !plan.items.length });
+      const apply = el('button', { className: 'btn primary', type: 'button', id: 'apply', textContent: applyLabel(plan), disabled: busy() || editing !== null || !plan.items.length });
       apply.onclick = doApply;
       const row = el('div', { className: 'row actions' }, apply, startOverButton());
-      root.append(row, el('p', { className: 'note', id: 'date-note', textContent: DATE_NOTICE }));
+      root.append(row);
+      if (editing !== null) root.append(el('p', { className: 'hint', id: 'rename-hint', textContent: 'Save or cancel the rename first.' }));
+      root.append(el('p', { className: 'note', id: 'date-note', textContent: DATE_NOTICE }));
       if (phase === 'applying') {
         root.append(el('progress', { id: 'apply-bar', max: Math.max(1, plan.items.length), value: 0 }), el('p', { id: 'apply-text', role: 'status', textContent: 'Moving…' }));
       } else root.append(el('p', { className: 'note', textContent: 'Nothing has been moved yet.' }));
@@ -259,13 +282,13 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
   }
 
   async function doApply() {
-    if (busy() || !plan.items.length) return;
+    if (busy() || editing !== null || !plan.items.length) return;
     const frozen = plan;
     setPhase('applying');
     render();
-    const bar = root.querySelector('#apply-bar');
-    const text = root.querySelector('#apply-text');
     const onProgress = ({ done, total }) => {
+      const bar = root.querySelector('#apply-bar');
+      const text = root.querySelector('#apply-text');
       if (bar) { bar.max = Math.max(1, total); bar.value = done; }
       if (text) text.textContent = `Moved ${done} of ${total}`;
     };
@@ -280,6 +303,7 @@ export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = 
     root.querySelector('.big')?.focus();
   }
 
+  root.getPlan = () => plan;
   render();
   return root;
 }
