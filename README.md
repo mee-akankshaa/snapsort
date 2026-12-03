@@ -12,6 +12,29 @@ Built with **Java 21, Spring Boot 4 and Spring AI** (Google Gemini vision) and p
 
 ---
 
+## Current status (December 2026)
+
+**Working today, checked on the live site:**
+- Choosing a folder, both sorting modes, review (rename, merge, drag), Apply and Undo. A 40-image folder was sorted on the live site with the real AI key in both modes, then undone, with all 13 browser checks passing.
+- The sample-photo demo, on desktop and on a 390 px phone screen.
+- Limits, error messages and the privacy note.
+- Hosting: Render free plan in the **US (Oregon)** region. Gemini's free API refuses requests from Render's Singapore region ("User location is not supported"), so the app must stay in a supported region.
+
+### What's left before it can be called fully finished, and how
+
+| # | What's left | Why it matters | How to finish it |
+|---|---|---|---|
+| 1 | **Check that each visitor gets their own daily limit on Render.** The visitor is recognised by the last `X-Forwarded-For` entry. A fake header can't dodge the limit (checked live), but it isn't yet proven that two different people never share one limit. | If Render's proxy hides the real address, every visitor would share one 300-image limit and the demo would say "limit reached" after a few users. | Open `/api/limits` from two different networks (e.g. home Wi-Fi and phone data) after sorting a few images on one. Both counts dropping means a shared limit: then read the visitor address from `CF-Connecting-IP` or `True-Client-IP` instead, in `SortController.visitorKey`, and add a test. |
+| 2 | **Test on real Windows and macOS disks.** The file moves are tested in Chrome's private storage on Linux, and with a real run, but not yet on a Windows or Mac folder. | Windows has its own name rules and case-insensitive names; `move()` support differs between browser versions. | Run the sample set and one real folder in Chrome and Edge on Windows 11 and macOS, including a name collision (`a.jpg` already in the target folder) and Undo. |
+| 3 | **Firefox and Safari check of the sample demo.** | The demo copies photos into the browser's private storage, which older Safari versions handle differently. | Open the live site in Firefox and Safari (desktop and iPhone) and click through the sample demo. If Safari fails, it already shows "couldn't set up the sample photos"; a fallback that shows the stored plan without copying files would fix it. |
+| 4 | **Automatic deploys.** The Render service was created from the public repository URL, so a push to `main` does not redeploy. | Easy to forget a deploy after a fix. | Either click **Manual Deploy** after each push, or connect the GitHub account in Render (Settings → Build & Deploy) to turn on auto-deploy. |
+| 5 | **One flaky browser test.** `progressKeepsUpdatingAfterARerender` sometimes fails in a full run and always passes alone. | A flaky test hides real failures. | Wait for the progress text to change instead of a fixed point in time, or remove it: nothing in the UI can re-render during Apply any more. |
+| 6 | **Small known rough edges.** A double click on "Try sample photos" can start two copies; one receipt photo in the samples is only text, so the AI puts it in `Other`. | Cosmetic. | Disable the button while copying; swap that photo for a clearer CC0 receipt and rebuild `auto-result.json` with the `build-samples` profile. |
+
+**Phase 2 ideas (not needed for "done"):** HEIC photos, sorting inside subfolders, a paid or self-hosted AI model for bigger folders, and keeping limits in a small store so they survive restarts.
+
+---
+
 ## Screenshots
 
 | Start | Privacy note before anything is sent |
