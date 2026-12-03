@@ -20,7 +20,6 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.MimeTypeUtils;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Classifies one batch of thumbnails with a single vision call (one retry on unparseable output).
@@ -31,7 +30,6 @@ import tools.jackson.databind.json.JsonMapper;
 public class ImageClassifier {
 
     private static final Logger log = LoggerFactory.getLogger(ImageClassifier.class);
-    private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final int MAX_LABEL_WORDS = 3;
 
     private final ObjectProvider<ChatModel> modelProvider;
@@ -110,22 +108,8 @@ public class ImageClassifier {
 
     /** Returns the JSON array, or null when the text is not a parseable array. */
     private static JsonNode parseArray(String raw) {
-        String s = raw.strip();
-        if (s.startsWith("```")) {
-            int nl = s.indexOf('\n');
-            s = nl < 0 ? "" : s.substring(nl + 1);
-            int end = s.lastIndexOf("```");
-            if (end >= 0) {
-                s = s.substring(0, end);
-            }
-            s = s.strip();
-        }
-        try {
-            JsonNode node = JSON.readTree(s);
-            return node != null && node.isArray() ? node : null;
-        } catch (RuntimeException e) {
-            return null;
-        }
+        JsonNode node = ModelJson.parse(raw);
+        return node != null && node.isArray() ? node : null;
     }
 
     private List<Item> repair(Mode mode, List<String> allowed, List<String> ids, JsonNode array) {

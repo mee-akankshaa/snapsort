@@ -29,4 +29,17 @@ final class Prompts {
         return "The attached images, in order, have these ids: " + String.join(", ", ids)
                 + ". Image number N of the attachments has the Nth id in that list.";
     }
+
+    static String groupSystem() {
+        return "You organise image labels into folders. You are given labels with how many images have each. "
+                + "Choose between 3 and 8 short folder names (1 to 3 words) that cover the labels, "
+                + "and assign every label to exactly one folder; use \"Other\" for labels that fit nowhere. "
+                + "Reply with JSON only, no prose: "
+                + "{\"folders\":[\"<folder>\"],\"mapping\":{\"<label>\":\"<folder or Other>\"}}.";
+    }
+
+    static String groupUser(List<LabelCount> labels) {
+        return "Labels (label: count):\n" + labels.stream()
+                .map(l -> l.label() + ": " + l.count()).collect(Collectors.joining("\n"));
+    }
 }
