@@ -270,6 +270,33 @@ test('continueKeepsEditsMadeSoFar', async ({ page }) => {
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.locator('#plan .thumb')).toHaveCount(30);
   const h = await heads(page);
-  expect(h.map((x) => x.replace(/ \(\d+\)/, ''))).toEqual(['Zed', 'B', 'A']);
+  expect(h.map((x) => x.replace(/ \(\d+\)/, ''))).toEqual(['Zed', 'B']);
   await expect(page.locator('.col[data-folder="Zed"] .thumb[data-name="p01.png"]')).toBeVisible();
+});
+
+test('continueAfterMergeSendsLaterItemsToTheMergedFolder', async ({ page }) => {
+  await toStopped(page);
+  await page.getByRole('button', { name: 'Rename A' }).click();
+  await page.getByLabel('New name for A').fill('b');
+  await page.getByLabel('New name for A').press('Enter');
+  await page.unroute('**/api/classify');
+  await page.route('**/api/classify', (r) => {
+    const body = r.request().postDataJSON();
+    r.fulfill({ json: { items: body.images.map((im, n) => ({ id: im.id, value: n % 2 ? 'A' : 'B', confidence: 1 })), remainingToday: 5 } });
+  });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.locator('#plan .thumb')).toHaveCount(30);
+  expect(await heads(page)).toEqual(['B (30)']);
+});
+
+test('cleanupProblemsAreCounted', async ({ page }) => {
+  await toReview(page);
+  await page.evaluate(() => {
+    const orig = FileSystemDirectoryHandle.prototype.values;
+    let n = 0;
+    FileSystemDirectoryHandle.prototype.values = function (...a) { if (++n > 6) throw new Error('boom'); return orig.apply(this, a); };
+  });
+  await page.getByRole('button', { name: /^Apply/ }).click();
+  await expect(page.locator('.done')).toContainText('6 images sorted into 2 folders');
+  await expect(page.locator('.done')).toContainText('2 folders could not be tidied up');
 });

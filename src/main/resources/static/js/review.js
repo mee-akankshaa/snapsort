@@ -29,6 +29,14 @@ function resolveTarget(plan, wanted, except) {
 }
 
 /** Renames a folder. Renaming to an existing name (any case, after cleaning) merges the two. */
+// original category (as the AI returned it, lower-cased) -> folder it lives in now
+export function withAliases(plan) {
+  if (plan.aliases) return plan;
+  const aliases = {};
+  for (const i of plan.items) aliases[i.folder.toLowerCase()] = i.folder;
+  return { ...plan, aliases };
+}
+
 export function renameFolder(plan, from, to) {
   const checked = checkFolderName(to);
   if (!checked.ok) throw new RangeError(checked.reason);
@@ -40,7 +48,9 @@ export function renameFolder(plan, from, to) {
     if (!folders.some((x) => sameName(x, n))) folders.push(n);
   }
   if (!folders.some((x) => sameName(x, target))) folders.push(target);
-  return { ...plan, items, folders };
+  const aliases = { ...withAliases(plan).aliases };
+  for (const k of Object.keys(aliases)) if (aliases[k] === from) aliases[k] = target;
+  return { ...plan, items, folders, aliases };
 }
 
 /** Moves one image to another folder (created in the plan if new). */
@@ -53,16 +63,20 @@ export function moveItem(plan, name, folder) {
 
 /** After Continue: keep the visitor's edits, add only newly classified items. */
 export function mergeResumed(edited, next) {
+  const aliases = { ...(edited.aliases || {}) };
   const known = new Set(edited.items.map((i) => i.name));
   const items = [...edited.items];
   const folders = [...edited.folders];
   for (const i of next.items) {
     if (known.has(i.name)) continue;
-    const f = folders.find((x) => sameName(x, i.folder));
-    if (!f) folders.push(i.folder);
-    items.push({ ...i, folder: f ?? i.folder });
+    const key = i.folder.toLowerCase();
+    const target = aliases[key] ?? i.folder;
+    aliases[key] = target;
+    const f = folders.find((x) => sameName(x, target));
+    if (!f) folders.push(target);
+    items.push({ ...i, folder: f ?? target });
   }
-  return { ...next, items, folders };
+  return { ...next, items, folders, aliases };
 }
 
 function el(tag, props = {}, ...kids) {
@@ -83,7 +97,7 @@ function applyLabel(plan) {
  *           onStartOver(); onPhase(name) optional ('review'|'applying'|'done'|'undoing'|'undone').
  */
 export function renderReview(initial, { onApply, onUndo, onStartOver, onPhase = () => {} } = {}) {
-  let plan = initial;
+  let plan = initial.grouped ? withAliases(initial) : initial;
   let phase = 'review';
   let editing = null; // folder being renamed
   let renameError = '';
