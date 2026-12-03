@@ -47,9 +47,19 @@
 
     <section id="step-categories" class="card" aria-labelledby="h-cats" hidden>
       <h2 id="h-cats" tabindex="-1">How should we sort them?</h2>
+      <div id="sample-box" class="sample-box" hidden>
+        <p><strong>Sample photos.</strong> They are copied into your browser's private storage (nothing on your disk is touched).</p>
+        <button id="sample-stored" class="btn primary" type="button">Show the stored example</button>
+        <p class="hint">The AI's own choice of folders, worked out ahead of time. No AI call is made.</p>
+        <p class="hint">Or type your own categories below to sort the same photos live with AI.</p>
+      </div>
       <label for="cats">Your categories (optional)</label>
       <input id="cats" type="text" autocomplete="off" placeholder="Food, Pets, Screenshots">
       <p class="hint">Separate with commas. Leave empty and AI picks 3 to 8 folders for you.</p>
+      <div id="sample-privacy" class="privacy" hidden>
+        <p>With your own categories, SnapSort sends small previews (not the originals) of the sample photos to Google Gemini.</p>
+        <p>On Google's free tier, Google may use these previews to improve its products.</p>
+      </div>
       <p id="sort-error" class="banner warn" role="alert" hidden></p>
       <button id="sort" class="btn primary" type="button">Sort my images</button>
     </section>
@@ -66,6 +76,10 @@
       <p id="stop" class="banner warn" role="alert" hidden></p>
       <button id="continue" class="btn primary" type="button" hidden>Continue</button>
       <div id="plan"></div>
+      <div id="tree" class="tree" hidden>
+        <h3 id="tree-title">Folders in the private demo storage</h3>
+        <ul id="tree-list"></ul>
+      </div>
       <ul id="plan-skipped" class="skipped"></ul>
     </section>
   </main>
