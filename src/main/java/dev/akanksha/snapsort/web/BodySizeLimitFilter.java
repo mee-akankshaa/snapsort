@@ -56,7 +56,7 @@ class BodySizeLimitFilter extends OncePerRequestFilter {
                 public int read() throws IOException {
                     int b = in.read();
                     if (b >= 0 && ++count > MAX_BYTES) {
-                        throw new IOException("Request too large");
+                        throw new RequestTooLargeException();
                     }
                     return b;
                 }
@@ -65,7 +65,7 @@ class BodySizeLimitFilter extends OncePerRequestFilter {
                 public int read(byte[] buf, int off, int len) throws IOException {
                     int n = in.read(buf, off, len);
                     if (n > 0 && (count += n) > MAX_BYTES) {
-                        throw new IOException("Request too large");
+                        throw new RequestTooLargeException();
                     }
                     return n;
                 }
