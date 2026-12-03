@@ -187,7 +187,7 @@ class SortController {
                 throw new LimitExceededException(Kind.GLOBAL_DAILY, delay);
             }
             log.warn("AI call failed: {}{}", e.getClass().getSimpleName(),
-                    api != null ? " (HTTP " + api.code() + ")" : "");
+                    api != null ? " (HTTP " + api.code() + " " + api.status() + ": " + googleReason(api) + ")" : "");
             throw new AiUnavailableException(e);
         }
     }
@@ -215,4 +215,11 @@ class SortController {
         }
         return http.getRemoteAddr();
     }
+
+    /** Google's own short reason (e.g. "User location is not supported"); it never contains request data. */
+    private static String googleReason(com.google.genai.errors.ApiException api) {
+        String m = api.message() == null ? "" : api.message().replaceAll("AQ\\.[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]+", "<key>");
+        return m.length() > 160 ? m.substring(0, 160) : m;
+    }
+
 }
