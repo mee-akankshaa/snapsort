@@ -1,4 +1,5 @@
 import { listImages } from './fsops.js';
+import { ApiError } from './api.js';
 import { buildPlan } from './planner.js';
 
 const $ = (id) => document.getElementById(id);
@@ -6,6 +7,8 @@ const STEPS = ['choose', 'empty', 'privacy', 'categories', 'progress', 'plan'];
 
 const CAP_COPY = 'Daily demo limit reached. The sample photos still work, or run it locally with your own key.';
 
+let current = null; // latest plan, so its thumbnail URLs can be released
+function disposePlan() { current?.dispose(); current = null; }
 let picked = null; // {images, skipped}
 
 function show(step, { focus = true } = {}) {
@@ -54,6 +57,8 @@ export function renderPlan(plan, container) {
     for (const it of items) {
       const img = document.createElement('img');
       img.src = it.thumbUrl;
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.alt = it.name;
       grid.append(img);
     }
@@ -64,6 +69,7 @@ export function renderPlan(plan, container) {
 }
 
 function showPlan(plan) {
+  current = plan;
   show('plan');
   const banner = $('banner');
   banner.hidden = plan.leftOut === 0;
@@ -74,17 +80,26 @@ function showPlan(plan) {
   const cont = $('continue');
   const stopped = plan.stopped || plan.noQuota;
   stop.hidden = !stopped;
-  if (plan.stopped) stop.textContent = `${limitMessage(plan.stopped)} Nothing has been moved. ${plan.pending.length ? `${plan.pending.length} images still to look at.` : ''}`.trim();
+  const n = plan.pending.length;
+  if (plan.stopped) stop.textContent = `${limitMessage(plan.stopped)} Nothing has been moved.${n ? ` ${n} ${n === 1 ? 'image' : 'images'} still to look at.` : ''}`;
   else if (plan.noQuota) stop.textContent = CAP_COPY;
   cont.hidden = !plan.stopped;
   cont.onclick = async () => {
     cont.disabled = true;
     show('progress');
-    const next = await plan.resume();
+    try {
+      showPlan(await plan.resume());
+    } catch (e) {
+      showPlan({ ...plan, stopped: new ApiError({ status: 0, detail: e?.message || 'Something went wrong.' }), pending: plan.pending });
+    }
     cont.disabled = false;
-    showPlan(next);
   };
-  renderPlan(plan, $('plan'));
+  if (plan.grouped) renderPlan(plan, $('plan'));
+  else {
+    const p = document.createElement('p');
+    p.textContent = `${plan.looked} of ${plan.total} images looked at \u2014 nothing has been moved.`;
+    $('plan').replaceChildren(p);
+  }
   const sk = $('plan-skipped');
   sk.replaceChildren(...plan.skipped.map((s) => Object.assign(document.createElement('li'), { textContent: `${s.name}: ${s.reason}` })));
 }
@@ -98,7 +113,15 @@ async function choose() {
     if (e?.name !== 'AbortError') say("Couldn't open that folder. Check the permission and try again.");
     return;
   }
-  const { images, skipped } = await listImages(dir);
+  disposePlan();
+  let listing;
+  try {
+    listing = await listImages(dir);
+  } catch {
+    say("Couldn't read that folder. Check the permission and try again.");
+    return;
+  }
+  const { images, skipped } = listing;
   picked = { images, skipped };
   if (!images.length) {
     $('skipped').replaceChildren(...(skipped.length
@@ -137,7 +160,7 @@ async function sort() {
 $('choose').onclick = choose;
 $('sample').onclick = () => { say('The sample photos arrive in the next update.'); };
 $('empty-back').onclick = () => show('choose');
-$('privacy-back').onclick = () => show('choose');
+$('privacy-back').onclick = () => { disposePlan(); show('choose'); };
 $('privacy-continue').onclick = () => show('categories');
 $('sort').onclick = sort;
 

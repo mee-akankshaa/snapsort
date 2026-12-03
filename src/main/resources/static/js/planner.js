@@ -11,7 +11,7 @@ function asApiError(e) {
 }
 
 /**
- * Plan = {folders: string[], items: {name, folder, thumbUrl}[], pending: string[],
+ * Plan = {grouped, looked, total, dispose(), folders: string[], items: {name, folder, thumbUrl}[], pending: string[],
  *         skipped: {name, reason}[], leftOut: number, stopped: ApiError|null,
  *         noQuota: boolean, resume: () => Promise<Plan>}
  * images: [{name, handle}] from fsops.listImages. categories: raw strings (may be empty).
@@ -25,7 +25,11 @@ export async function buildPlan(images, categories, { onProgress = () => {} } = 
   }
   const mode = cats.length ? 'CATEGORIES' : 'LABELS';
 
-  const { remainingToday } = await api.limits();
+  const lim = await api.limits();
+  const remainingToday = lim && lim.remainingToday;
+  if (typeof remainingToday !== 'number' || !Number.isFinite(remainingToday)) {
+    throw new api.ApiError({ status: 0, detail: 'Unexpected reply from the server. Try again.' });
+  }
   const used = images.slice(0, Math.max(0, remainingToday));
   const leftOut = images.length - used.length;
   const entries = used.map(({ name, handle }) => ({ name, handle, jpeg: null, url: null, value: null, done: false, failed: false }));
@@ -78,7 +82,11 @@ export async function buildPlan(images, categories, { onProgress = () => {} } = 
       for (const e of entries) if (e.done) counts.set(e.value, (counts.get(e.value) || 0) + 1);
       if (!counts.size) { grouping = { folders: [], labelToFolder: {} }; return; }
       try {
-        grouping = await api.group([...counts].map(([label, count]) => ({ label, count })));
+        const g = await api.group([...counts].map(([label, count]) => ({ label, count })));
+        if (!g || !Array.isArray(g.folders) || !g.labelToFolder || typeof g.labelToFolder !== 'object') {
+          throw new api.ApiError({ status: 0, detail: 'The server sent back a folder list we could not read. Try again.' });
+        }
+        grouping = g;
       } catch (err) {
         stopped = asApiError(err);
       }
@@ -102,6 +110,9 @@ export async function buildPlan(images, categories, { onProgress = () => {} } = 
     const folders = [...new Set(base)];
     if (items.some((i) => i.folder === 'Other') && !folders.includes('Other')) folders.push('Other');
     return {
+      grouped: Boolean(ready),
+      looked: entries.filter((e) => e.done || e.failed).length,
+      total: entries.length,
       folders,
       items,
       pending: entries.filter((e) => !e.done && !e.failed).map((e) => e.name),
@@ -109,6 +120,7 @@ export async function buildPlan(images, categories, { onProgress = () => {} } = 
       leftOut,
       stopped,
       noQuota: used.length === 0 && images.length > 0,
+      dispose: () => { for (const e of entries) if (e.url) { URL.revokeObjectURL(e.url); e.url = null; } },
       resume: async () => { await run(); return snapshot(); },
     };
   }

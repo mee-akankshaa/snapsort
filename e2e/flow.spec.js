@@ -182,3 +182,57 @@ test('undecodableImageIsSkippedNotACrash', async ({ page }) => {
   await expect(page.locator('#plan-skipped')).toContainText("broken.jpg: couldn't read this image");
   expect(api.classify[0].images.length).toBe(2);
 });
+
+test('continueRecoversWhenGroupReplyIsMalformed', async ({ page }) => {
+  await mockApi(page);
+  await setup(page, imgs(14));
+  await page.unroute('**/api/group');
+  let calls = 0;
+  await page.route('**/api/group', (r) => {
+    calls++;
+    if (calls === 1) return r.fulfill({ json: { folders: ['A'] } }); // no labelToFolder
+    const body = r.request().postDataJSON();
+    r.fulfill({ json: { folders: ['Alpha'], labelToFolder: Object.fromEntries(body.labels.map((l) => [l.label, 'Alpha'])) } });
+  });
+  await throughPrivacy(page);
+  await page.getByRole('button', { name: 'Sort my images' }).click();
+  await expect(page.locator('#stop')).toBeVisible();
+  const cont = page.getByRole('button', { name: 'Continue' });
+  await expect(cont).toBeEnabled();
+  await cont.click();
+  await expect(page.locator('#plan h3')).toHaveText('Alpha (14)');
+  expect(calls).toBe(2);
+});
+
+test('folderReadErrorIsShown', async ({ page }) => {
+  await mockApi(page);
+  await setup(page, imgs(1));
+  await page.evaluate(() => { window.__pickFolder = async () => ({ kind: 'directory', values() { throw new Error('boom'); } }); });
+  await page.getByRole('button', { name: 'Choose folder' }).click();
+  await expect(page.locator('#message')).toContainText("Couldn't read that folder");
+  await expect(page.getByRole('button', { name: 'Choose folder' })).toBeVisible();
+});
+
+test('labelsModeStopShowsProgressNotAnEmptyPlan', async ({ page }) => {
+  await mockApi(page, { failClassifyOn: 2 });
+  await setup(page, imgs(30));
+  await throughPrivacy(page);
+  await page.getByRole('button', { name: 'Sort my images' }).click();
+  await expect(page.locator('#stop')).toBeVisible();
+  await expect(page.locator('#plan')).toContainText('12 of 30 images looked at');
+  await expect(page.locator('#plan')).toContainText('nothing has been moved');
+  await expect(page.locator('#plan .col')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  expect(api.group.length).toBe(0);
+});
+
+test('limitsWithoutANumberIsAnError', async ({ page }) => {
+  await mockApi(page);
+  await setup(page, imgs(2));
+  await page.unroute('**/api/limits');
+  await page.route('**/api/limits', (r) => r.fulfill({ json: { remainingToday: 'lots' } }));
+  await throughPrivacy(page);
+  await page.getByRole('button', { name: 'Sort my images' }).click();
+  await expect(page.locator('#sort-error')).toBeVisible();
+  await expect(page.locator('#stop')).toBeHidden();
+});
