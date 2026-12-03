@@ -5,7 +5,7 @@
 Built with **Java 21, Spring Boot 4 and Spring AI** (Google Gemini vision) and plain HTML, CSS and JavaScript. It's a portfolio project.
 
 > **Project status**
-> - **Live:** **[snapsort-r1q1.onrender.com](https://snapsort-r1q1.onrender.com)** (free Render instance: the first visit after a quiet spell takes about a minute to wake up).
+> - **Live:** **[snapsort-us.onrender.com](https://snapsort-us.onrender.com)** (free Render instance: the first visit after a quiet spell takes about a minute to wake up).
 > - **Phase 1:** complete. 118 server tests and 59 browser tests pass.
 > - **Tried for real:** a folder of 40 mixed images sorted with the real Gemini key in both modes, in about 25 seconds each, using 5 AI requests (AI-chosen folders) or 4 (your own categories). Peak memory was 242 MB inside a 512 MB limit.
 > - **Screenshots:** taken from that real run.
