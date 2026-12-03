@@ -1,4 +1,5 @@
-import { listImages } from './fsops.js';
+import { listImages, applyPlan, undo } from './fsops.js';
+import { renderReview } from './review.js';
 import { ApiError } from './api.js';
 import { buildPlan } from './planner.js';
 
@@ -10,6 +11,8 @@ const CAP_COPY = 'Daily demo limit reached. The sample photos still work, or run
 let current = null; // latest plan, so its thumbnail URLs can be released
 function disposePlan() { current?.dispose(); current = null; }
 let picked = null; // {images, skipped}
+let pickedDir = null;
+let lastApply = null; // {moved, createdFolders} of the latest Apply, for Undo
 
 function show(step, { focus = true } = {}) {
   for (const s of STEPS) $(`step-${s}`).hidden = s !== step;
@@ -40,32 +43,21 @@ function limitMessage(err) {
   return err.detail || 'Something went wrong. Try again.';
 }
 
-// Task 8 replaces this with the full review screen. Keep it a single entry point.
 export function renderPlan(plan, container) {
-  container.replaceChildren();
-  const cols = document.createElement('div');
-  cols.className = 'cols';
-  for (const folder of plan.folders) {
-    const items = plan.items.filter((i) => i.folder === folder);
-    if (!items.length) continue;
-    const col = document.createElement('section');
-    col.className = 'col';
-    const h = document.createElement('h3');
-    h.textContent = `${folder} (${items.length})`;
-    const grid = document.createElement('div');
-    grid.className = 'thumbs';
-    for (const it of items) {
-      const img = document.createElement('img');
-      img.src = it.thumbUrl;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.alt = it.name;
-      grid.append(img);
-    }
-    col.append(h, grid);
-    cols.append(col);
-  }
-  container.append(cols);
+  container.replaceChildren(renderReview(plan, {
+    onApply: async (p, onProgress) => {
+      const r = await applyPlan(pickedDir, p.items.map(({ name, folder }) => ({ name, folder })), onProgress);
+      lastApply = r;
+      return r;
+    },
+    onUndo: () => undo(pickedDir, lastApply.moved, lastApply.createdFolders),
+    onStartOver: () => { disposePlan(); show('choose'); },
+    onPhase: (phase) => {
+      const h = $('h-plan');
+      h.textContent = { review: 'Your sorting plan', applying: 'Moving your images', done: 'All done', undoing: 'Putting images back', undone: 'Undone' }[phase] || 'Your sorting plan';
+      $('continue').hidden = phase !== 'review' || !current?.stopped;
+    },
+  }));
 }
 
 function showPlan(plan) {
@@ -94,12 +86,8 @@ function showPlan(plan) {
     }
     cont.disabled = false;
   };
-  if (plan.grouped) renderPlan(plan, $('plan'));
-  else {
-    const p = document.createElement('p');
-    p.textContent = `${plan.looked} of ${plan.total} images looked at \u2014 nothing has been moved.`;
-    $('plan').replaceChildren(p);
-  }
+  $('h-plan').textContent = 'Your sorting plan';
+  renderPlan(plan, $('plan'));
   const sk = $('plan-skipped');
   sk.replaceChildren(...plan.skipped.map((s) => Object.assign(document.createElement('li'), { textContent: `${s.name}: ${s.reason}` })));
 }
@@ -114,6 +102,8 @@ async function choose() {
     return;
   }
   disposePlan();
+  pickedDir = dir;
+  lastApply = null;
   let listing;
   try {
     listing = await listImages(dir);
@@ -137,6 +127,8 @@ async function choose() {
 async function sort() {
   const categories = $('cats').value.split(',').map((s) => s.trim()).filter(Boolean);
   $('sort-error').hidden = true;
+  disposePlan();
+  lastApply = null;
   show('progress');
   const bar = $('bar');
   const text = $('progress');
