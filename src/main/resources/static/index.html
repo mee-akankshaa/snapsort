@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SnapSort - sort a messy photo folder with AI</title>
+  <meta name="description" content="Pick a folder, let AI suggest where each photo belongs, review the plan, then apply it. Undo any time.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/" aria-label="SnapSort home"><span class="mark" aria-hidden="true"></span>SnapSort</a>
+  </header>
+
+  <main id="main">
+    <section id="step-choose" class="card" aria-labelledby="h-choose">
+      <h1 id="h-choose">Sort a messy photo folder in a minute</h1>
+      <p class="lede">Pick a folder. AI suggests where each image belongs. You review the plan before a single file moves.</p>
+      <div class="row">
+        <button id="choose" class="btn primary" type="button">Choose folder</button>
+        <button id="sample" class="btn" type="button">Try sample photos</button>
+      </div>
+      <p id="unsupported" class="note" hidden>Choosing a folder needs Chrome or Edge on a computer. In this browser you can still try the sample photos.</p>
+      <p id="message" class="note" role="status" hidden></p>
+    </section>
+
+    <section id="step-empty" class="card" aria-labelledby="h-empty" hidden>
+      <h2 id="h-empty" tabindex="-1">No images we can sort here</h2>
+      <p>We sort .jpg, .jpeg, .png, .webp, .gif, .bmp and .avif files that sit directly in the folder. Nothing was sent anywhere.</p>
+      <p>Skipped:</p>
+      <ul id="skipped" class="skipped"></ul>
+      <button id="empty-back" class="btn" type="button">Choose another folder</button>
+    </section>
+
+    <section id="step-privacy" class="card" aria-labelledby="h-privacy" hidden>
+      <h2 id="h-privacy" tabindex="-1">Before we look at your images</h2>
+      <p id="found"></p>
+      <div class="privacy">
+        <p>To sort your images, SnapSort sends small previews (not the originals) to Google Gemini. Your original files stay on your computer.</p>
+        <p>On Google's free tier, Google may use these previews to improve its products. Only continue if you are fine with that.</p>
+      </div>
+      <div class="row">
+        <button id="privacy-continue" class="btn primary" type="button">Continue</button>
+        <button id="privacy-back" class="btn" type="button">Cancel</button>
+      </div>
+    </section>
+
+    <section id="step-categories" class="card" aria-labelledby="h-cats" hidden>
+      <h2 id="h-cats" tabindex="-1">How should we sort them?</h2>
+      <label for="cats">Your categories (optional)</label>
+      <input id="cats" type="text" autocomplete="off" placeholder="Food, Pets, Screenshots">
+      <p class="hint">Separate with commas. Leave empty and AI picks 3 to 8 folders for you.</p>
+      <p id="sort-error" class="banner warn" role="alert" hidden></p>
+      <button id="sort" class="btn primary" type="button">Sort my images</button>
+    </section>
+
+    <section id="step-progress" class="card" aria-labelledby="h-progress" hidden>
+      <h2 id="h-progress" tabindex="-1">Looking at your images</h2>
+      <progress id="bar" max="1" value="0" aria-labelledby="h-progress"></progress>
+      <p id="progress" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="step-plan" class="card wide" aria-labelledby="h-plan" hidden>
+      <h2 id="h-plan" tabindex="-1">Your sorting plan</h2>
+      <p id="banner" class="banner" role="status" hidden></p>
+      <p id="stop" class="banner warn" role="alert" hidden></p>
+      <button id="continue" class="btn primary" type="button" hidden>Continue</button>
+      <div id="plan"></div>
+      <ul id="plan-skipped" class="skipped"></ul>
+      <p class="note">Nothing has been moved yet.</p>
+    </section>
+  </main>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

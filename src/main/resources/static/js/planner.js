@@ -1,0 +1,118 @@
+// Builds the sorting plan: thumbnails -> server -> folders. Nothing is moved here.
+import { cleanFolderName } from './fsops.js';
+import { makeThumb } from './thumbs.js';
+import * as api from './api.js';
+
+export const BATCH = 12;
+const UNREADABLE = "couldn't read this image";
+
+function asApiError(e) {
+  return e instanceof api.ApiError ? e : new api.ApiError({ status: 0, detail: String(e?.message || e) });
+}
+
+/**
+ * Plan = {folders: string[], items: {name, folder, thumbUrl}[], pending: string[],
+ *         skipped: {name, reason}[], leftOut: number, stopped: ApiError|null,
+ *         noQuota: boolean, resume: () => Promise<Plan>}
+ * images: [{name, handle}] from fsops.listImages. categories: raw strings (may be empty).
+ */
+export async function buildPlan(images, categories, { onProgress = () => {} } = {}) {
+  const cats = [];
+  for (const raw of categories || []) {
+    if (!String(raw).trim()) continue;
+    const c = cleanFolderName(raw);
+    if (!cats.includes(c)) cats.push(c);
+  }
+  const mode = cats.length ? 'CATEGORIES' : 'LABELS';
+
+  const { remainingToday } = await api.limits();
+  const used = images.slice(0, Math.max(0, remainingToday));
+  const leftOut = images.length - used.length;
+  const entries = used.map(({ name, handle }) => ({ name, handle, jpeg: null, url: null, value: null, done: false, failed: false }));
+  const skipped = [];
+  let stopped = null;
+  let grouping = null; // {folders, labelToFolder} once LABELS mode has grouped
+
+  const finished = () => entries.filter((e) => e.done || e.failed).length;
+
+  async function ensureThumb(e) {
+    if (e.jpeg) return true;
+    try {
+      e.jpeg = await makeThumb(await e.handle.getFile());
+      e.url = URL.createObjectURL(new Blob([e.jpeg], { type: 'image/jpeg' }));
+      return true;
+    } catch {
+      e.failed = true;
+      skipped.push({ name: e.name, reason: UNREADABLE });
+      return false;
+    }
+  }
+
+  async function run() {
+    stopped = null;
+    onProgress({ done: finished(), total: entries.length });
+    while (true) {
+      const batch = entries.filter((e) => !e.done && !e.failed).slice(0, BATCH);
+      if (!batch.length) break;
+      const ready = [];
+      for (const e of batch) if (await ensureThumb(e)) ready.push(e);
+      if (ready.length) {
+        const byId = new Map(ready.map((e, i) => [`i${i}`, e]));
+        let res;
+        try {
+          res = await api.classify(mode, cats, ready.map((e, i) => ({ id: `i${i}`, jpeg: e.jpeg })));
+        } catch (err) {
+          stopped = asApiError(err);
+          return;
+        }
+        for (const [id, e] of byId) {
+          const item = res.items.find((x) => x.id === id);
+          e.value = item ? item.value : 'Other';
+          e.done = true;
+        }
+      }
+      onProgress({ done: finished(), total: entries.length });
+    }
+    if (mode === 'LABELS' && !grouping) {
+      const counts = new Map();
+      for (const e of entries) if (e.done) counts.set(e.value, (counts.get(e.value) || 0) + 1);
+      if (!counts.size) { grouping = { folders: [], labelToFolder: {} }; return; }
+      try {
+        grouping = await api.group([...counts].map(([label, count]) => ({ label, count })));
+      } catch (err) {
+        stopped = asApiError(err);
+      }
+    }
+  }
+
+  function folderOf(e) {
+    if (mode === 'CATEGORIES') {
+      const c = cleanFolderName(e.value);
+      return cats.includes(c) ? c : 'Other';
+    }
+    return cleanFolderName(grouping.labelToFolder[e.value] ?? 'Other');
+  }
+
+  function snapshot() {
+    const ready = mode === 'CATEGORIES' || grouping;
+    const items = ready
+      ? entries.filter((e) => e.done).map((e) => ({ name: e.name, folder: folderOf(e), thumbUrl: e.url }))
+      : [];
+    const base = mode === 'CATEGORIES' ? cats : (grouping ? grouping.folders.map(cleanFolderName) : []);
+    const folders = [...new Set(base)];
+    if (items.some((i) => i.folder === 'Other') && !folders.includes('Other')) folders.push('Other');
+    return {
+      folders,
+      items,
+      pending: entries.filter((e) => !e.done && !e.failed).map((e) => e.name),
+      skipped: [...skipped],
+      leftOut,
+      stopped,
+      noQuota: used.length === 0 && images.length > 0,
+      resume: async () => { await run(); return snapshot(); },
+    };
+  }
+
+  await run();
+  return snapshot();
+}
