@@ -60,13 +60,17 @@ public class LabelGrouper {
                     .content();
             JsonNode root = ModelJson.parse(content);
             if (root != null && root.isObject() && root.path("folders").isArray()) {
-                return fromModel(input, root);
+                GroupResult result = fromModel(input, root);
+                if (result != null) {
+                    return result;
+                }
             }
-            log.warn("Model returned unparseable grouping (attempt {})", attempt);
+            log.warn("Model returned unusable grouping (attempt {})", attempt);
         }
         return oneFolderPerLabel(input, MAX_FOLDERS);
     }
 
+    /** Returns null when the reply yields fewer than min(3, distinct labels) non-empty folders. */
     private static GroupResult fromModel(List<LabelCount> input, JsonNode root) {
         List<String> modelFolders = new ArrayList<>();
         for (JsonNode f : root.path("folders")) {
@@ -96,9 +100,14 @@ public class LabelGrouper {
                 }
             }
             assigned.put(lc.label(), target);
-            weight.merge(target, lc.count(), Integer::sum);
+            weight.merge(target, Math.max(1, lc.count()), Integer::sum);
         }
         weight.remove(FolderNames.OTHER);
+        weight.values().removeIf(w -> w == 0);
+        long distinct = input.stream().map(l -> FolderNames.clean(l.label()).toLowerCase(Locale.ROOT)).distinct().count();
+        if (weight.size() < Math.min(MIN_LABELS_FOR_AI, distinct)) {
+            return null;
+        }
 
         // Keep the 8 largest by summed counts; stable sort keeps first appearance on ties.
         List<String> kept = new ArrayList<>(weight.keySet());

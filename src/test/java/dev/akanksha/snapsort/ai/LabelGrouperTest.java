@@ -61,11 +61,33 @@ class LabelGrouperTest {
 
     @Test
     void labelsTheModelForgotGoToOther() {
-        replies("{\"folders\":[\"Pets\",\"Food\",\"Docs\"],\"mapping\":{\"dog\":\"Pets\",\"pizza\":\"Nonexistent\"}}");
-        GroupResult r = grouper.group(List.of(lc("dog", 3), lc("pizza", 2), lc("sunset", 1), lc("cat", 1)));
-        assertThat(r.labelToFolder()).containsEntry("dog", "Pets").containsEntry("pizza", "Other")
-                .containsEntry("sunset", "Other").containsEntry("cat", "Other");
-        assertThat(r.folders()).doesNotContain("Other");
+        replies("{\"folders\":[\"Pets\",\"Food\",\"Docs\"],\"mapping\":{\"dog\":\"Pets\",\"pizza\":\"Food\","
+                + "\"invoice\":\"Docs\",\"cat\":\"Nonexistent\"}}");
+        GroupResult r = grouper.group(List.of(lc("dog", 3), lc("pizza", 2), lc("invoice", 2), lc("sunset", 1), lc("cat", 1)));
+        assertThat(r.labelToFolder()).containsEntry("dog", "Pets").containsEntry("cat", "Other")
+                .containsEntry("sunset", "Other");
+        assertThat(r.folders()).containsExactlyInAnyOrder("Pets", "Food", "Docs");
+        assertThat(r.labelToFolder().values()).containsAll(r.folders());
+    }
+
+    @Test
+    void emptyFoldersFromTheModelAreDropped() {
+        replies("{\"folders\":[\"Pets\",\"Food\",\"Docs\",\"Empty One\",\"Empty Two\"],"
+                + "\"mapping\":{\"dog\":\"Pets\",\"pizza\":\"Food\",\"invoice\":\"Docs\"}}");
+        GroupResult r = grouper.group(List.of(lc("dog", 3), lc("pizza", 2), lc("invoice", 1)));
+        assertThat(r.folders()).containsExactlyInAnyOrder("Pets", "Food", "Docs");
+        assertThat(r.labelToFolder().values()).containsAll(r.folders());
+    }
+
+    @Test
+    void replyWithTooFewFoldersIsRetriedThenFallsBack() {
+        String twoFolders = "{\"folders\":[\"A\",\"B\"],\"mapping\":{\"l1\":\"A\",\"l2\":\"A\",\"l3\":\"B\","
+                + "\"l4\":\"B\",\"l5\":\"B\"}}";
+        replies(twoFolders, twoFolders);
+        GroupResult r = grouper.group(List.of(lc("l1", 5), lc("l2", 4), lc("l3", 3), lc("l4", 2), lc("l5", 1)));
+        verify(chatModel, times(2)).call(any(Prompt.class));
+        assertThat(r.folders()).containsExactly("L1", "L2", "L3", "L4", "L5");
+        assertThat(r.labelToFolder()).containsEntry("l1", "L1").containsEntry("l5", "L5");
     }
 
     @Test
@@ -142,9 +164,10 @@ class LabelGrouperTest {
 
     @Test
     void duplicateFoldersAfterCleaningMerge() {
-        replies("{\"folders\":[\"pets\",\"PETS\",\"Food\"],\"mapping\":{\"dog\":\"pets\",\"cat\":\"PETS\",\"pizza\":\"Food\"}}");
-        GroupResult r = grouper.group(List.of(lc("dog", 1), lc("cat", 1), lc("pizza", 1)));
-        assertThat(r.folders()).containsExactlyInAnyOrder("Pets", "Food");
+        replies("{\"folders\":[\"pets\",\"PETS\",\"Food\",\"Docs\"],\"mapping\":{\"dog\":\"pets\",\"cat\":\"PETS\","
+                + "\"pizza\":\"Food\",\"invoice\":\"Docs\"}}");
+        GroupResult r = grouper.group(List.of(lc("dog", 1), lc("cat", 1), lc("pizza", 1), lc("invoice", 1)));
+        assertThat(r.folders()).containsExactlyInAnyOrder("Pets", "Food", "Docs");
         assertThat(r.labelToFolder()).containsEntry("dog", "Pets").containsEntry("cat", "Pets");
     }
 
