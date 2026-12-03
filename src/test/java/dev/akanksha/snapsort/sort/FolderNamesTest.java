@@ -17,14 +17,53 @@ class FolderNamesTest {
             "  food/drinks |Food Drinks",
             "pets: dogs?|Pets Dogs",
             "RECEIPTS|Receipts",
-            "CON|Con",
-            "trip\\back|Trip Back",
+                        "trip\\back|Trip Back",
             "a<b>c|A B C",
             "a\"b|A B",
             "many    spaces here|Many Spaces Here"
     })
     void cleansNamesToTitleCase(String raw, String expected) {
         assertThat(FolderNames.clean(raw)).isEqualTo(expected);
+    }
+
+    /** Shared parity table: the same cases live in e2e/fsops.spec.js. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "..|Other",
+            ".|Other",
+            "...hidden...|Hidden",
+            ". . a . .|A",
+            "café|Café",
+            "con|Con Files",
+            "CON|Con Files",
+            "LPT1|Lpt1 Files",
+            "com9|Com9 Files",
+            "aux|Aux Files",
+            "console|Console",
+            "com0|Com0",
+            "food.|Food"
+    })
+    void parityTable(String raw, String expected) {
+        assertThat(FolderNames.clean(raw)).isEqualTo(expected);
+    }
+
+    @Test
+    void emojiAtFortyCharBoundaryIsKeptWhole() {
+        String raw = "a".repeat(39) + "\uD83D\uDE00";
+        assertThat(FolderNames.clean(raw)).isEqualTo("A" + "a".repeat(38) + "\uD83D\uDE00");
+    }
+
+    @Test
+    void emojiPastTheBoundaryIsDroppedNotSplit() {
+        String raw = "a".repeat(40) + "\uD83D\uDE00";
+        assertThat(FolderNames.clean(raw)).isEqualTo("A" + "a".repeat(39));
+        String raw2 = "a".repeat(39) + "\uD83D\uDE00\uD83D\uDE00";
+        assertThat(FolderNames.clean(raw2)).isEqualTo("A" + "a".repeat(38) + "\uD83D\uDE00");
+    }
+
+    @Test
+    void nonAsciiWhitespaceIsNotCollapsed() {
+        assertThat(FolderNames.clean("a\u00A0b")).isEqualTo("A\u00a0b");
     }
 
     @ParameterizedTest
